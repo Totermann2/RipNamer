@@ -1,0 +1,179 @@
+# RipNamer 🎬
+
+**Erkennt Serienfolgen in MKV-Dateien anhand ihrer Untertitel und benennt sie automatisch um.**
+
+MKV-Dateien von Discs (z. B. aus MakeMKV) heißen oft `title_t00.mkv`, `title_t01.mkv` … – meist in falscher Reihenfolge,
+gemischt mit „Alle abspielen“-Titeln, Trailern und Dutzenden Schnipseln. RipNamer liest die Untertitelspur jeder
+Datei, vergleicht sie mit heruntergeladenen Untertiteln der Staffel und benennt jede Folge so, wie Jellyfin, Plex und Kodi
+es erwarten:
+
+```
+CD1/title_t03.mkv   →   The Big Bang Theory - S07E05 - The Workplace Proximity.mkv
+CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
+```
+
+🇬🇧 English version: [README.md](README.md)
+
+---
+
+## Funktionen
+
+- **Erkennung über die Untertitel** – egal, in welcher Reihenfolge die Folgen auf der Disc liegen
+- **DVD- (VobSub) und Blu-ray-Untertitel (PGS)** per Texterkennung (Tesseract), Text-Untertitel direkt
+- **Schnell-Modus** – liest nur die ersten 3 Minuten jeder Datei (ffmpeg); die ganze Datei nur, wenn das Ergebnis unklar ist
+- **Folgenliste, Titel und Laufzeiten von TMDB**; Suche per Name, IMDb-Link oder IMDb-ID
+- **Vier Untertitel-Quellen** nacheinander: SubDL (ganze Staffeln), Gestdown/Addic7ed (ohne Konto), SubSource, OpenSubtitles. Geladene Untertitel werden gespeichert – jede Staffel wird nur einmal heruntergeladen
+- **Unterordner pro Disc** (`Staffel 8/CD1`, `Staffel 8/CD2` …) werden mitgescannt, Folgen landen im Staffelordner
+- **Extras** („Alle abspielen“, kurze Clips, Dateien ohne Untertitel) wandern nach `extras/CD1`, `extras/CD2` … und heißen `Staffel 8 - Extras 01.mkv`, `… 02` … (Muster einstellbar, die Nummerierung zählt hinter vorhandenen Extras weiter) – nichts geht verloren
+- **Prüfen vor dem Umbenennen**: Genauigkeit pro Datei, Datei im Video-Player abspielen, Folge auf IMDb öffnen, Zuordnung korrigieren, Liste sortieren
+- **Rückgängig** – jede Umbenennung wird protokolliert und lässt sich umkehren
+- **Zeituhr** – Laufzeit des Scans live, dazu die Dauer jedes Schritts (Folgenliste, Vergleichs-Untertitel, Dateien untersuchen, Lesen & Texterkennung, Zuordnen, Umbenennen) und die Lesezeit pro Datei
+- **Oberfläche im Browser, auf Deutsch** (oben rechts auf Englisch umschaltbar), Einstellungsseite mit Verbindungstests, Setup-Seite, die alle nötigen Programme prüft
+- **Portabel** – alles (Einstellungen, Zwischenspeicher, Protokoll) liegt im Programmordner. Ordner löschen, und alles ist weg
+- API-Schlüssel und Passwort werden **mit dem Windows-Datenschutz (DPAPI) verschlüsselt** (abschaltbar)
+
+## Was ist anders als bei anderen Programmen?
+
+Das bekannteste ähnliche Projekt ist [MKV Episode Matcher](https://github.com/Jsakkos/mkv-episode-matcher), das vor allem mit Spracherkennung (Whisper) arbeitet. RipNamer geht einen schlankeren Weg:
+
+- **Kein KI-Modell, keine Grafikkarte nötig** – liest die Untertitel, die schon auf der Disc sind (Texterkennung für DVD- und Blu-ray-Bilduntertitel)
+- **Vier Untertitel-Quellen** (SubDL, Gestdown/Addic7ed, SubSource, OpenSubtitles) statt einer – weniger Ärger mit Tageslimits
+- **Gemacht für die rohe MakeMKV-Ausgabe**: Disc-Unterordner (`CD1`, `CD2` …), „Alle abspielen“-Titel und kurze Clips werden erkannt und nach `extras/` verschoben
+- **Prüfen, korrigieren und rückgängig machen** – jede Umbenennung in einer Browser-Oberfläche (Deutsch und Englisch)
+- **Portabel** – ein Ordner, nichts wird ins Benutzerprofil installiert
+
+## So funktioniert es
+
+1. Folgenliste (Nummern, Titel, Laufzeiten) von TMDB holen.
+2. Vergleichs-Untertitel der Staffel laden (SubDL → Gestdown → SubSource → OpenSubtitles; jede Quelle lädt nur, was noch fehlt).
+3. Für jede MKV: Untertitelspur in der gewählten Sprache wählen, herausholen (ffmpeg für die ersten Minuten, MKVToolNix für die ganze Datei), Untertitelbilder dekodieren und per Texterkennung lesen.
+4. Erkannten Text mit jedem Vergleichs-Untertitel abgleichen (gewichtete Wortpaare – Sätze, die in jeder Folge vorkommen, zählen kaum) und jede Datei genau einer Folge zuordnen.
+5. Dateien, die viel kürzer oder länger als eine Folge sind (Laufzeit von TMDB), oder gar keine Untertitel haben, werden Extras. Bleiben genau eine Datei und eine Folge ohne Vergleichs-Untertitel übrig, gehören sie *per Ausschluss* zusammen.
+6. Du prüfst das Ergebnis und klickst **Alle umbenennen**.
+
+Eine echte Staffel (24 DVD-Folgen über das Netzwerk) dauert im Schnell-Modus etwa 80 Sekunden.
+
+## Voraussetzungen
+
+| Programm | Wofür | Download |
+|---|---|---|
+| Python 3.9+ | führt das Programm aus | [python.org](https://www.python.org/downloads/) – **„Add python.exe to PATH“** anhaken |
+| Python-Pakete | Internetzugriff, Bildbearbeitung | `pip install -r requirements.txt` |
+| MKVToolNix | liest Spuren und Untertitel | [mkvtoolnix.download](https://mkvtoolnix.download/downloads.html) oder `winget install MoritzBunkus.MKVToolNix` |
+| Tesseract-OCR | Texterkennung | [Windows-Installer (UB Mannheim)](https://github.com/UB-Mannheim/tesseract/wiki) – Englisch ist dabei |
+| ffmpeg *(optional)* | Schnell-Modus | `winget install Gyan.FFmpeg` |
+| VLC *(optional)* | Knopf „▶ Abspielen“ | `winget install VideoLAN.VLC` |
+
+Der Reiter **Setup** in der Oberfläche prüft das alles und zeigt Download-Links und Befehle.
+
+Entwickelt und getestet unter Windows. Der Programmkern läuft auch unter Linux/macOS (Pfade in den Einstellungen anpassen; die Verschlüsselung gibt es nur unter Windows).
+
+## API-Schlüssel (kostenlos)
+
+| Dienst | Pflicht | Wo |
+|---|---|---|
+| TMDB | **ja** | [themoviedb.org → Einstellungen → API](https://www.themoviedb.org/settings/api) – API-Schlüssel oder Lese-Token |
+| SubDL | empfohlen | [subdl.com/panel/api](https://subdl.com/panel/api) |
+| SubSource | optional | [subsource.net/api](https://subsource.net/api) |
+| OpenSubtitles | empfohlen | [opensubtitles.com/consumers](https://www.opensubtitles.com/consumers) – dazu Benutzername/Passwort (20 statt 5 Downloads am Tag) |
+| Gestdown | – | braucht kein Konto |
+
+Im Reiter **Einstellungen** eintragen und **Verbindung testen** drücken – die Tests laden nie Untertitel herunter und verbrauchen kein Kontingent.
+
+## Installation
+
+1. Dieses Projekt in einen beliebigen Ordner herunterladen, z. B. `C:\Tools\RipNamer`.
+2. Python installieren, dann in diesem Ordner `pip install -r requirements.txt` ausführen.
+3. MKVToolNix, Tesseract und (empfohlen) ffmpeg installieren.
+4. **`start.bat`** doppelklicken (oder `python app.py`). Die Oberfläche öffnet sich im Browser unter `http://127.0.0.1:8765`.
+5. Im Reiter **Einstellungen** die API-Schlüssel eintragen. Der Reiter **Setup** zeigt, ob alles installiert ist.
+
+## Benutzung
+
+1. **Serie** – per Name, IMDb-Link oder IMDb-ID suchen und anklicken.
+2. **Staffel** – bei jeder Staffel steht die Anzahl der Folgen. Die Staffel wird nie automatisch übernommen: Passt der Ordnername zu einer Staffel, ist sie nur gestrichelt markiert und muss angeklickt werden.
+3. **Ordner** – Pfad des Staffelordners eintippen (Netzwerkpfade wie `\\SERVER\Medien\Serie\Season 8` gehen) oder *Durchsuchen …*. Unterordner wie `CD1`, `CD2` werden mitgefunden, ein vorhandener `extras`-Ordner wird übersprungen. Serie und Staffel werden aus dem Ordnernamen vorgeschlagen. Bei einem anderen Ordner muss die Staffel neu gewählt werden.
+4. **Scan starten** – der Fortschritt läuft live mit. Danach siehst du pro Datei: erkannte Folge, Genauigkeit, Status, neuen Namen, **▶ Abspielen** und **IMDb ↗**. Liste sortieren, Extras ausblenden oder jede Zuordnung über die Auswahlliste ändern.
+5. **Alle umbenennen** – Folgen kommen in den Staffelordner, Extras als `Staffel 8 - Extras 01.mkv` … nach `extras/<CD-Ordner>/`, leere CD-Ordner werden entfernt. **Rückgängig** stellt alles wieder her.
+
+Status: **sicher** · **per Ausschluss** (für diese Folge gab es keine Vergleichs-Untertitel, alle anderen passen – kurz prüfen) · **unsicher** (wird nur umbenannt, wenn du eine Folge auswählst) · **→ Extras**.
+
+### Kommandozeile
+
+```
+python series_renamer.py "\\SERVER\Medien\The Big Bang Theory\Season 7"              # nur Vorschau
+python series_renamer.py "…\Season 7" --serie "The Big Bang Theory" --ausfuehren     # umbenennen
+python series_renamer.py "…\Season 7" --rueckgaengig                                  # rückgängig
+```
+
+Optionen: `--serie NAME`, `--staffel N`, `--tmdb-id ID`, `--ausfuehren`, `--auch-unsichere`, `--rueckgaengig`. Die Staffel wird aus Ordnernamen wie `Season 7`, `Staffel 7` oder `S07` erkannt.
+
+## Einstellungen
+
+Alles lässt sich im Reiter Einstellungen ändern; gespeichert wird in der `config.ini` (wird beim ersten Start mit Erklärungen angelegt).
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| `sprache` | `en` | Sprache der Untertitelspur und der Vergleichs-Untertitel |
+| `titel_sprache` | `en-US` | Sprache der Folgentitel im Dateinamen |
+| `schnell_minuten` | `3` | Schnell-Modus: so viele Minuten zuerst lesen |
+| `schnell_min_score` / `schnell_min_abstand` | `0.50` / `0.25` | ab wann das Schnell-Ergebnis als eindeutig gilt (Übereinstimmung und Abstand zur zweitbesten Folge) |
+| `gruendlich` | `nein` | immer die ganze Datei lesen |
+| `folgen_in_staffelordner` | `ja` | Folgen aus CD-Ordnern in den Staffelordner verschieben |
+| `extras_verschieben` | `ja` | Extras nach `extras/` verschieben |
+| `extras_name` | `Staffel {staffel} - Extras {nr}` | Name für Extras (`{nr}` = zweistellige laufende Nummer) |
+| `min_score` / `min_abstand` | `0.15` / `0.05` | ab wann eine Zuordnung als sicher gilt |
+| `verschluesseln` | `ja` | API-Schlüssel und Passwort verschlüsseln (Windows-DPAPI) |
+| `player`, `tesseract`, `mkvtoolnix_ordner`, `ffmpeg` | | Programmpfade (leer = automatisch suchen) |
+
+## Dateien und Datenschutz
+
+```
+RipNamer/
+├── start.bat              Oberfläche starten (Windows)
+├── app.py                 kleiner Webserver für die Oberfläche (nur von diesem PC erreichbar)
+├── app.html               die Oberfläche
+├── series_renamer.py      Programmkern und Kommandozeile
+├── requirements.txt       Python-Pakete
+├── LICENSE                MIT-Lizenz
+├── config.ini             deine Einstellungen und API-Schlüssel – nie weitergeben oder veröffentlichen
+└── data/                  legt das Programm selbst an
+    ├── cache/subs/        heruntergeladene Untertitel (<TMDB-ID>/S07_en/E01.srt …)
+    ├── cache/ocr/         erkannter Text pro MKV (macht erneute Scans schnell)
+    ├── log.txt            ausführliches Protokoll des letzten Laufs
+    ├── api_counter.json   Zähler der API-Anfragen für die Fußleiste
+    └── ui_state.json      letzter Ordner und letzte Serie
+```
+
+In jedem umbenannten Ordner liegt eine `rename_log.csv`, die **Rückgängig** möglich macht.
+
+- **Verschlüsselung:** Mit `verschluesseln = ja` werden API-Schlüssel und Passwort mit dem Windows-Datenschutz (DPAPI) gespeichert – nur dein Windows-Konto auf diesem PC kann sie lesen. Das schützt die Datei, wenn sie in einem Backup, in der Cloud oder auf einer Netzwerkfreigabe landet; es schützt nicht vor Schadsoftware unter deinem Konto. Auf einem anderen PC meldet das Programm, dass die Schlüssel neu eingegeben werden müssen.
+- **Netzwerk:** Der Server der Oberfläche lauscht nur auf `127.0.0.1`. Das Programm verbindet sich nur mit TMDB und den eingerichteten Untertitel-Diensten.
+
+## Fehlersuche
+
+- **In `data/log.txt` schauen** – dort steht jede Datei mit Länge, gewählter Untertitelspur, Zeiten, Anfang des erkannten Texts und der Entscheidung.
+- *„keine lesbare Untertitelspur“* – die Datei hat keine Untertitel in der eingestellten Sprache. Dateien **ganz ohne** Untertitel gelten als Extras.
+- *Alles „unsicher“* – passt die Untertitelsprache (`sprache`)? Hat Tesseract diese Sprache installiert (Reiter Setup)?
+- *Folgen landen bei den Extras* – Laufzeit neben der Staffel prüfen; sehr lange Doppelfolgen können über dem 1,7-fachen liegen. Folge dann per Auswahlliste zuordnen.
+- *Tageslimit bei OpenSubtitles* – schon geladene Untertitel bleiben gespeichert; am nächsten Tag erneut scannen oder Schlüssel für SubDL/SubSource eintragen.
+
+## Grenzen
+
+- Die MKV braucht eine Untertitelspur (Bild-Untertitel von DVD/Blu-ray oder Text). Folgen ganz ohne Untertitel lassen sich nicht erkennen.
+- Die Texterkennung ist auf übliche weiße/graue Untertitel abgestimmt; ungewöhnlich farbige oder kursive Untertitel werden schlechter gelesen (die Erkennung klappt trotzdem meist).
+- Doppelfolgen in einer Datei werden nicht getrennt.
+
+## Danksagung
+
+Dieses Produkt nutzt die [TMDB](https://www.themoviedb.org/)-API, ist aber nicht von TMDB unterstützt oder zertifiziert.
+Untertitel von [SubDL](https://subdl.com), [Gestdown](https://www.gestdown.info) / Addic7ed, [SubSource](https://subsource.net)
+und [OpenSubtitles](https://www.opensubtitles.com). Verwendet [MKVToolNix](https://mkvtoolnix.download),
+[Tesseract OCR](https://github.com/tesseract-ocr/tesseract) und [FFmpeg](https://ffmpeg.org).
+Bitte die Nutzungsbedingungen dieser Dienste beachten.
+
+## Lizenz
+
+MIT-Lizenz – siehe [LICENSE](LICENSE). Nutzung auf eigene Verantwortung, ohne Gewähr.
+
+Das Programm benennt nur vorhandene MKV-Dateien um. Es umgeht keinen Kopierschutz und enthält keine Funktion dafür.

@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>RipNamer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- RipNamer – Bedienoberfläche. Wird von app.py ausgeliefert. -->
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --rand: #2a2f3a;
+    --text: #e7e9ee; --leise: #8b93a3; --akzent: #f5c518; --akzent2: #3d8bfd;
+    --ok: #3fb950; --warn: #d29922; --schlecht: #f85149; --info: #58a6ff;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; padding-bottom: 70px; }
+  header { display: flex; align-items: center; justify-content: space-between;
+           padding: 14px 24px; border-bottom: 1px solid var(--rand); background: var(--panel); }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+  header h1 .gelb { color: var(--akzent); }
+  main { max-width: 1250px; margin: 0 auto; padding: 20px 24px; }
+  .schritte { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+  .karte { background: var(--panel); border: 1px solid var(--rand); border-radius: var(--radius);
+           padding: 16px 18px; }
+  .karte h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px;
+              color: var(--leise); display: flex; align-items: center; gap: 8px; }
+  .karte h2 .nr { background: var(--akzent); color: #000; border-radius: 50%; width: 20px; height: 20px;
+                  display: inline-flex; align-items: center; justify-content: center; font-weight: 700; }
+  .karte.fertig h2 .nr { background: var(--ok); }
+  input[type=text], input[type=password] { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--rand);
+                     border-radius: 8px; padding: 9px 11px; font: inherit; }
+  input[type=text]:focus, input[type=password]:focus { outline: none; border-color: var(--akzent2); }
+  .zeile { display: flex; gap: 8px; align-items: center; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--rand); border-radius: 8px;
+           padding: 8px 14px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--leise); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primaer { background: var(--akzent); color: #000; border-color: var(--akzent); font-weight: 600; }
+  button.blau { background: var(--akzent2); border-color: var(--akzent2); color: #fff; font-weight: 600; }
+  button.klein { padding: 4px 9px; font-size: 12px; }
+  .treffer { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin-top: 12px;
+             max-height: 330px; overflow: auto; }
+  .treffer .t { cursor: pointer; border-radius: 8px; overflow: hidden; background: var(--panel2);
+                border: 2px solid transparent; }
+  .treffer .t:hover { border-color: var(--akzent2); }
+  .treffer img, .poster-leer { width: 100%; aspect-ratio: 2/3; object-fit: cover; display: block; background: #222; }
+  .poster-leer { display: flex; align-items: center; justify-content: center; color: var(--leise); font-size: 12px; }
+  .treffer .t div { padding: 5px 7px; font-size: 12px; }
+  .gewaehlt { display: flex; gap: 14px; margin-top: 12px; }
+  .gewaehlt img { width: 92px; border-radius: 6px; }
+  .gewaehlt .titel { font-size: 17px; font-weight: 600; }
+  .leise { color: var(--leise); }
+  a { color: var(--info); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .imdb { background: var(--akzent); color: #000 !important; font-weight: 700; border-radius: 4px;
+          padding: 1px 6px; font-size: 11px; display: inline-block; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { padding: 6px 10px; border-radius: 16px; background: var(--panel2); border: 1px solid var(--rand);
+          cursor: pointer; font-size: 13px; }
+  .chip small { color: var(--leise); }
+  .chip.aktiv { background: var(--akzent2); border-color: var(--akzent2); }
+  .chip.aktiv small { color: #dbe8ff; }
+  .chip.vorschlag { border: 1px dashed var(--akzent); }
+  .uhr { font: 600 20px/1 Consolas, "Cascadia Mono", monospace; color: var(--text); min-width: 78px; text-align: right; }
+  .uhr.laeuft { color: var(--akzent); }
+  .schritte { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 12px; }
+  .schritte .s { background: var(--panel2); border: 1px solid var(--rand); border-radius: 14px; padding: 3px 10px; }
+  .schritte .s b { font-weight: 600; margin-left: 4px; }
+  .schritte .s.laeuft { border-color: var(--akzent); color: var(--akzent); }
+  .schritte .s.gesamt { border-color: var(--akzent2); }
+  .gross { font-size: 26px; font-weight: 700; }
+  .rechts { display: flex; flex-direction: column; gap: 16px; }
+  .hinweis { margin-top: 8px; font-size: 13px; }
+  .hinweis.warn { color: var(--warn); } .hinweis.ok { color: var(--ok); } .hinweis.fehler { color: var(--schlecht); }
+  .scanleiste { margin-top: 16px; display: flex; gap: 14px; align-items: center; }
+  .balken { flex: 1; height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+  .balken > div { height: 100%; background: var(--akzent2); width: 0; transition: width .3s; }
+  details.log { margin-top: 10px; }
+  details.log pre { background: #0b0d11; border: 1px solid var(--rand); border-radius: 8px; padding: 10px;
+                    max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+  .zusammenfassung { display: flex; gap: 26px; flex-wrap: wrap; margin: 4px 0 14px; }
+  .zusammenfassung .w { font-size: 22px; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; color: var(--leise); font-weight: 600; padding: 8px; border-bottom: 1px solid var(--rand); }
+  td { padding: 7px 8px; border-bottom: 1px solid #22262f; vertical-align: middle; }
+  tr:hover td { background: #1a1e26; }
+  td.datei { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
+  td.neu { font-size: 12px; color: var(--leise); }
+  select { background: var(--panel2); color: var(--text); border: 1px solid var(--rand); border-radius: 6px;
+           padding: 5px; font: inherit; font-size: 13px; max-width: 290px; }
+  select.doppelt { border-color: var(--schlecht); color: var(--schlecht); }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
+  .b-OK { background: #1f3a26; color: var(--ok); } .b-AU { background: #3a3220; color: var(--warn); }
+  .b-unsicher { background: #3d2a16; color: #f0883e; } .b-aus { background: #2a2d35; color: var(--leise); }
+  .b-manuell { background: #172b45; color: var(--info); }
+  .b-extra { background: #2b2140; color: #c297ff; }
+  label.schalter { display: inline-flex; align-items: center; gap: 6px; color: var(--leise); font-size: 13px; cursor: pointer; margin-right: auto; }
+  .unter { margin-top: 4px; font-size: 12px; }
+  .genau { display: flex; align-items: center; gap: 8px; min-width: 150px; white-space: nowrap; }
+  .genau .mini { width: 70px; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
+  .genau .mini div { height: 100%; }
+  .aktionen { display: flex; gap: 6px; }
+  .knopfleiste { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; align-items: center; }
+  footer { position: fixed; bottom: 0; left: 0; right: 0; background: var(--panel); border-top: 1px solid var(--rand);
+           padding: 9px 24px; display: flex; gap: 20px; align-items: center; font-size: 12px; flex-wrap: nowrap;
+           overflow-x: auto; white-space: nowrap; z-index: 5; }
+  footer .titel { color: var(--leise); text-transform: uppercase; letter-spacing: 1px; font-size: 11px; }
+  footer .d { display: flex; gap: 6px; align-items: baseline; }
+  footer .d b { font-size: 12px; }
+  footer .rest-gut { color: var(--ok); } footer .rest-knapp { color: var(--warn); } footer .rest-leer { color: var(--schlecht); }
+  .toast { position: fixed; right: 24px; bottom: 70px; background: var(--panel2); border: 1px solid var(--rand);
+           border-left: 4px solid var(--ok); padding: 12px 16px; border-radius: 8px; max-width: 420px; display: none; z-index: 9; }
+  .toast.fehler { border-left-color: var(--schlecht); }
+  .versteckt { display: none !important; }
+  .sprachwahl { display: flex; gap: 2px; margin-right: 6px; }
+  .sprachwahl button.aktiv { background: var(--akzent2); border-color: var(--akzent2); color: #fff; }
+  .seitenkopf { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 14px; }
+  .seitenkopf h2 { margin: 0; }
+  .hilfe { font-size: 11px; color: var(--leise); margin: -6px 0 12px 26px; }
+  nav.reiter { display: flex; gap: 4px; }
+  nav.reiter button { background: transparent; border-color: transparent; color: var(--leise); }
+  nav.reiter button.aktiv { background: var(--panel2); border-color: var(--rand); color: var(--text); }
+  .sortierleiste { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; justify-content: flex-end; }
+  .formular { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
+  .feld { margin-bottom: 12px; }
+  .feld label { display: block; font-size: 12px; color: var(--leise); margin-bottom: 4px; }
+  .feld .hilfe { font-size: 11px; color: var(--leise); margin-top: 3px; }
+  .geheim-status { font-size: 11px; margin-top: 3px; }
+  .testergebnis { font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .testergebnis.ok { color: var(--ok); } .testergebnis.fehler { color: var(--schlecht); }
+  .karte h3 { margin: 0 0 4px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .karte .kopf { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .schalterzeile { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .setup-zeile { display: grid; grid-template-columns: 28px 200px 1fr auto; gap: 12px; align-items: center;
+                 padding: 12px 4px; border-bottom: 1px solid #22262f; }
+  .setup-zeile .symbol { font-size: 18px; }
+  code { background: #0b0d11; border: 1px solid var(--rand); border-radius: 5px; padding: 2px 6px; font-size: 12px; }
+  .warnleiste { background: #3d2a16; color: #f0c48a; border: 1px solid #6b4a1f; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+  @media (max-width: 900px) { .schritte { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 <span data-i18n="titel1">Rip</span><span class="gelb" data-i18n="titel2">Namer</span></h1>
+  <nav class="reiter">
+    <button class="aktiv" id="r-umbenennen" onclick="seite('umbenennen')" data-i18n="reiterUmbenennen">Umbenennen</button>
+    <button id="r-einstellungen" onclick="seite('einstellungen')" data-i18n="reiterEinstellungen">Einstellungen</button>
+    <button id="r-setup" onclick="seite('setup')" data-i18n="reiterSetup">Setup</button>
+  </nav>
+  <div class="zeile">
+    <div class="sprachwahl">
+      <button class="klein" id="sp-de" onclick="spracheSetzen('de')">DE</button>
+      <button class="klein" id="sp-en" onclick="spracheSetzen('en')">EN</button>
+    </div>
+    <button class="klein" onclick="beenden()" data-i18n="beenden">Beenden</button>
+  </div>
+</header>
+
+<!-- ============================== Umbenennen ============================== -->
+<main id="s-umbenennen">
+  <div id="tmdb-warnung" class="warnleiste versteckt"><span data-i18n="tmdbFehlt"></span>
+    <a href="#" onclick="seite('einstellungen');return false" data-i18n="tmdbFehltLink"></a></div>
+  <div class="schritte">
+    <section class="karte" id="k-serie">
+      <h2><span class="nr">1</span> <span data-i18n="schrittSerie">Serie</span></h2>
+      <div class="zeile">
+        <input type="text" id="suche" data-i18n-ph="suchePlatzhalter" onkeydown="if(event.key==='Enter')suchen()">
+        <button class="blau" onclick="suchen()" data-i18n="suchen">Suchen</button>
+      </div>
+      <div id="vorschlag" class="hinweis leise"></div>
+      <div id="treffer" class="treffer"></div>
+      <div id="serie-gewaehlt"></div>
+    </section>
+    <div class="rechts">
+      <section class="karte" id="k-staffel">
+        <h2><span class="nr">2</span> <span data-i18n="schrittStaffel">Staffel</span></h2>
+        <div id="staffeln" class="leise" data-i18n="erstSerie"></div>
+        <div id="staffel-info" class="hinweis"></div>
+      </section>
+      <section class="karte" id="k-ordner">
+        <h2><span class="nr">3</span> <span data-i18n="schrittOrdner">Ordner</span></h2>
+        <div class="zeile">
+          <input type="text" id="ordner" placeholder="\\SERVER\Serien\Show\Season 1" onkeydown="if(event.key==='Enter')ordnerLaden()">
+          <button onclick="ordnerLaden()">OK</button>
+          <button onclick="ordnerDialog()" data-i18n="durchsuchen">Durchsuchen …</button>
+        </div>
+        <div id="ordner-info" class="hinweis"></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="karte" style="margin-top:16px" id="k-scan">
+    <h2><span class="nr">4</span> <span data-i18n="schrittErkennen">Erkennen</span></h2>
+    <div class="scanleiste">
+      <button class="primaer" id="scan-knopf" onclick="scanStarten()" disabled data-i18n="scanStarten">Scan starten</button>
+      <div class="balken"><div id="balken"></div></div>
+      <span id="scan-text" class="leise"></span>
+      <span id="uhr" class="uhr" title="">⏱ 00:00</span>
+    </div>
+    <div id="schritte" class="schritte"></div>
+    <details class="log" id="log-box"><summary class="leise" data-i18n="ablaufAnzeigen">Ablauf anzeigen</summary><pre id="log"></pre></details>
+
+    <div id="ergebnis" class="versteckt" style="margin-top:16px">
+      <div class="zusammenfassung" id="zusammenfassung"></div>
+      <div class="sortierleiste">
+        <label class="schalter" style="margin-right:auto"><input type="checkbox" id="extras-aus" onchange="extrasFiltern()">
+          <span data-i18n="extrasAusblenden"></span></label>
+        <span class="leise" data-i18n="sortierenNach">Sortieren nach</span>
+        <select id="sortierung" onchange="sortieren()">
+          <option value="folge" data-i18n="sortFolge"></option>
+          <option value="datei" data-i18n="sortDatei"></option>
+          <option value="genau_ab" data-i18n="sortGenauAb"></option>
+          <option value="genau_auf" data-i18n="sortGenauAuf"></option>
+          <option value="status" data-i18n="sortStatus"></option>
+        </select>
+      </div>
+      <table>
+        <thead><tr>
+          <th data-i18n="spDatei">Datei</th><th data-i18n="spFolge">Folge</th><th data-i18n="spGenau">Genauigkeit</th>
+          <th data-i18n="spStatus">Status</th><th data-i18n="spNeu">Neuer Name</th><th></th>
+        </tr></thead>
+        <tbody id="tabelle"></tbody>
+      </table>
+      <div class="knopfleiste">
+        <label class="schalter" data-i18n-title="inStaffelTitel">
+          <input type="checkbox" id="instaffel" checked onchange="aktualisieren()"> <span data-i18n="inStaffel"></span></label>
+        <span id="knopf-hinweis" class="leise"></span>
+        <button id="rueck-knopf" onclick="rueckgaengig()" data-i18n="rueckgaengig">↶ Rückgängig</button>
+        <button class="primaer" id="umbenennen-knopf" onclick="umbenennen()"></button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ============================== Einstellungen ============================== -->
+<main id="s-einstellungen" class="versteckt">
+  <div class="seitenkopf">
+    <div><h2 data-i18n="reiterEinstellungen">Einstellungen</h2><div class="leise" id="e-datei"></div></div>
+    <div class="zeile"><span id="e-gespeichert" class="leise"></span>
+      <button class="primaer" onclick="einstellungenSpeichern()" data-i18n="speichern">Speichern</button></div>
+  </div>
+  <div id="e-warnung" class="warnleiste versteckt"></div>
+  <div class="formular" id="e-formular"></div>
+</main>
+
+<!-- ============================== Setup ============================== -->
+<main id="s-setup" class="versteckt">
+  <div class="seitenkopf">
+    <div><h2>Setup</h2><div class="leise" data-i18n="setupText"></div></div>
+    <button onclick="setupLaden()" data-i18n="neuPruefen">↻ Neu prüfen</button>
+  </div>
+  <section class="karte" id="setup-liste"></section>
+  <p class="leise" style="margin-top:14px" data-i18n-html="setupBefehle"></p>
+</main>
+
+<footer id="kontingent"></footer>
+<div class="toast" id="toast"></div>
+<script>
+// =====================================================================================
+//  Übersetzungen / translations
+// =====================================================================================
+const TEXTE = {
+  de: {
+    titel1: "Rip", titel2: "Namer", reiterUmbenennen: "Umbenennen", reiterEinstellungen: "Einstellungen",
+    reiterSetup: "Setup", beenden: "Beenden",
+    tmdbFehlt: "Es ist noch kein TMDB-Schlüssel eingetragen. ", tmdbFehltLink: "Jetzt unter Einstellungen eintragen →",
+    schrittSerie: "Serie", schrittStaffel: "Staffel", schrittOrdner: "Ordner mit den MKV-Dateien", schrittErkennen: "Erkennen",
+    suchePlatzhalter: "Name, IMDb-Link oder IMDb-ID (tt0898266) …", suchen: "Suchen", sucht: "Suche …",
+    nichtsGefunden: "Nichts gefunden.", keinBild: "kein Bild", lade: "Lade …", andereSerie: "andere Serie",
+    staffelnAnzahl: n => `${n} Staffeln`, specials: "Specials", staffelN: n => `Staffel ${n}`,
+    erstSerie: "Erst eine Serie wählen.", ladeFolgen: "Lade Folgen …", staffelWaehlen: "Bitte eine Staffel anklicken.",
+    staffelVorschlag: n => `Der Ordnername deutet auf Staffel ${n} (gestrichelt markiert) – bitte zur Bestätigung anklicken.`,
+    folgenInStaffel: (n, lz) => `Folgen in Staffel ${n}${lz ? ` · je ca. ${lz} min` : ""}`, folgenAnzeigen: "Folgen anzeigen",
+    durchsuchen: "Durchsuchen …", dialogOffen: "Ordnerauswahl ist geöffnet (evtl. hinter dem Browser) …",
+    mkvGefunden: "MKV-Dateien gefunden", hauptordner: "(Hauptordner)", schonUmbenannt: " · hier wurde schon einmal umbenannt",
+    extrasDa: "Ein extras-Ordner ist schon da – der wird nicht mitgescannt.",
+    vorschlagOrdner: "Vorschlag aus dem Ordnernamen – Suchen drücken.", zuletzt: "Zuletzt:",
+    passt: n => `✓ passt zur Staffel (${n} Folgen)`,
+    passtNicht: (d, n) => `Achtung: ${d} Dateien, aber ${n} Folgen – Extras oder fehlende Folgen?`,
+    scanStarten: "Scan starten", neuScannen: "Neu scannen", bereitText: (s, st, d) => `Bereit: ${s}, Staffel ${st}, ${d} Dateien`,
+    bereitWaehlen: "Serie, Staffel und Ordner wählen.", fertigIn: s => `Fertig in ${s} s`, fehler: "Fehler",
+    ablaufAnzeigen: "Ablauf anzeigen",
+    sicherErkannt: "Folgen sicher erkannt", schnitt: "Ø Übereinstimmung", ohneDatei: "Folgen ohne Datei", keine: "keine",
+    extras: "Extras", dauer: "Dauer",
+    sortierenNach: "Sortieren nach", extrasAusblenden: "Extras ausblenden",
+    schrittName: { tmdb: "Folgenliste", untertitel: "Vergleichs-Untertitel", untersuchen: "Dateien untersuchen",
+                   lesen: "Lesen & Texterkennung", zuordnen: "Zuordnen", umbenennen: "Umbenennen", gesamt: "Gesamt" },
+    uhrTitel: "Laufzeit des Scans", umbenanntIn: (n, sek) => `${n} Dateien umbenannt (${sek}).`, sortFolge: "Folge (aufsteigend)", sortDatei: "Datei / Ordner",
+    sortGenauAb: "Genauigkeit (niedrigste zuerst)", sortGenauAuf: "Genauigkeit (höchste zuerst)", sortStatus: "Status (Prüfbedarf zuerst)",
+    spDatei: "Datei", spFolge: "Folge", spGenau: "Genauigkeit", spStatus: "Status", spNeu: "Neuer Name",
+    nichtAnfassen: "– nicht anfassen –", zuExtras: "→ Extras-Ordner", abspielen: "▶ Abspielen", abspielenTitel: "Im Video-Player abspielen",
+    vorschlagProzent: p => `Vorschlag ${p} %`, ohneVergleich: "ohne Vergleich", ohneVergleichTitel: "Für diese Folge gab es keine Vergleichs-Untertitel",
+    abstandTitel: "Abstand zur zweitbesten Folge",
+    bExtra: "→ Extras", bVonDir: " (von dir)", bGeaendert: "von dir geändert", bSicher: "sicher", bAusschluss: "per Ausschluss",
+    bAusschlussTitel: "Keine Vergleichs-Untertitel für diese Folge – alle anderen passen", bUnsicher: "unsicher",
+    bVorschlag: e => ` – Vorschlag ${e}`, bNichtErkannt: "nicht erkannt",
+    hinweisArt: { playall: "„Alle abspielen“-Titel", kurz: "zu kurz – Extra?", keine_untertitel: "keine Untertitel", fehler: "Fehler" },
+    liegtRichtig: "✓ liegt schon richtig", inStaffel: "Folgen in den Staffelordner verschieben",
+    inStaffelTitel: "Folgen aus CD1, CD2 … landen direkt im Staffelordner. Aus = sie bleiben im CD-Ordner.",
+    doppelt: "Eine Folge ist doppelt vergeben (rot markiert).", rueckgaengig: "↶ Rückgängig",
+    alleUmbenennen: "Alle umbenennen", alleUmbenennenN: (n, x) => `Alle umbenennen (${n}${x ? ` + ${x} Extras` : ""})`,
+    frageUmbenennen: (n, x) => `${n} Folgen umbenennen${x ? ` und ${x} Extras in den extras-Ordner verschieben` : ""}?\n\nDas lässt sich mit „Rückgängig“ wieder umkehren.`,
+    umbenannt: n => `${n} Dateien umbenannt.`, frageRueck: "Letzte Umbenennung in diesem Ordner rückgängig machen?",
+    zurueck: n => `${n} Dateien zurückbenannt.`, frageBeenden: "Oberfläche beenden?",
+    beendet: "Beendet.", beendetText: "Du kannst dieses Fenster schließen.",
+    // Fußleiste
+    apiHeute: "API heute", anfragen: n => `${n} Anfragen`, downloads: n => `, ${n} Downloads`,
+    osRest: (r, l) => `<b>${r}</b> von ${l} Downloads übrig`, keinStand: "kein Stand",
+    ohneLimit: "TMDB hat kein Tageslimit", keinRest: "gibt kein Restkontingent an", ohneKonto: "Gestdown braucht kein Konto",
+    neuAbfragen: "Stand bei OpenSubtitles neu abfragen", uebrig: "übrig",
+    // Einstellungen
+    speichern: "Speichern", gespeichertUm: z => `✓ gespeichert ${z}`, gespeichertToast: "Einstellungen gespeichert.",
+    pflicht: "Pflicht", schluesselLink: "Schlüssel ansehen / neu holen ↗", schluesselLinkTitel: "Dort steht dein Schlüssel – oder du legst einen neuen an",
+    webseite: "Webseite ↗", testen: "Verbindung testen", testet: "Teste …",
+    gespeichert: "✓ gespeichert", verschluesselt: " · 🔒 verschlüsselt", unverschluesselt: " · unverschlüsselt",
+    entfernen: "entfernen", nichtGesetzt: "nicht gesetzt", leerUnveraendert: "leer lassen = unverändert",
+    wirdEntfernt: "wird beim Speichern entfernt", allgemein: "Allgemein", gestdownBenutzen: "Gestdown benutzen",
+    dienstText: {
+      tmdb: "Serien, Staffeln, Folgentitel. Der lange „API-Lesezugriffstoken“ oder der kurze „API-Schlüssel“ – beides geht.",
+      subdl: "Untertitel, oft ganze Staffeln auf einmal.", subsource: "Weitere Untertitel-Quelle (Konto → API).",
+      opensubtitles: "Mit Login 20 Downloads am Tag, ohne nur 5.", gestdown: "Untertitel von Addic7ed. Braucht kein Konto." },
+    feldText: { api_key: "API-Schlüssel", tmdb_api_key: "API-Schlüssel oder Lese-Token",
+      os_api_key: "API-Key (unter „API consumers“)", username: "Benutzername", password: "Passwort" },
+    allgemeinText: {
+      verschluesseln: "API-Schlüssel und Passwort verschlüsselt speichern", sprache: "Sprache der Untertitel (en, de, …)",
+      titel_sprache: "Sprache der Folgentitel im Dateinamen (en-US, de-DE, …)", schnell_minuten: "Schnell-Modus: zuerst so viele Minuten lesen",
+      gruendlich: "Immer die ganze Datei lesen (langsamer)", folgen_in_staffelordner: "Folgen aus CD-Ordnern in den Staffelordner verschieben",
+      extras_verschieben: "Extras in den extras-Ordner verschieben",
+      extras_name: "Name für Extras ({staffel} = Staffel, {nr} = laufende Nummer)", player: "Abspielprogramm (leer = Standardprogramm für .mkv)",
+      tesseract: "Pfad zu tesseract.exe", mkvtoolnix_ordner: "Ordner von MKVToolNix", ffmpeg: "Pfad zu ffmpeg (leer = automatisch suchen)" },
+    verschlWin: "Windows-Datenschutz: nur dein Windows-Konto auf diesem PC kann die Werte lesen. Auf einem anderen PC einfach neu eingeben – die Schlüssel findest du jederzeit über die Links „Schlüssel ansehen“ oben.",
+    verschlNichtWin: "Nur unter Windows verfügbar – hier wird im Klartext gespeichert.",
+    andererPc: "Die gespeicherten Schlüssel wurden auf einem anderen PC oder unter einem anderen Windows-Konto verschlüsselt und können hier nicht gelesen werden. Bitte neu eingeben und speichern – über „Schlüssel ansehen“ findest du sie auf den Webseiten der Dienste.",
+    // Setup
+    setupText: "Diese Programme braucht RipNamer. Nach einer Installation auf „Neu prüfen“ klicken (bei winget-Installationen vorher die Oberfläche einmal neu starten).",
+    neuPruefen: "↻ Neu prüfen", pruefe: "Prüfe …", optional: " · optional", download: "Download ↗", kopieren: "kopieren", kopiert: "Befehl kopiert",
+    setupBefehle: "Befehle mit <code>winget</code> oder <code>pip</code> in der Eingabeaufforderung (Windows-Taste → „cmd“) einfügen und Enter drücken.",
+  },
+  en: {
+    titel1: "Rip", titel2: "Namer", reiterUmbenennen: "Rename", reiterEinstellungen: "Settings", reiterSetup: "Setup", beenden: "Quit",
+    tmdbFehlt: "No TMDB key has been entered yet. ", tmdbFehltLink: "Enter it under Settings →",
+    schrittSerie: "Series", schrittStaffel: "Season", schrittOrdner: "Folder with the MKV files", schrittErkennen: "Detect",
+    suchePlatzhalter: "Name, IMDb link or IMDb ID (tt0898266) …", suchen: "Search", sucht: "Searching …",
+    nichtsGefunden: "Nothing found.", keinBild: "no image", lade: "Loading …", andereSerie: "other series",
+    staffelnAnzahl: n => `${n} seasons`, specials: "Specials", staffelN: n => `Season ${n}`,
+    erstSerie: "Choose a series first.", ladeFolgen: "Loading episodes …", staffelWaehlen: "Please click a season.",
+    staffelVorschlag: n => `The folder name suggests season ${n} (dashed outline) – please click it to confirm.`,
+    folgenInStaffel: (n, lz) => `episodes in season ${n}${lz ? ` · approx. ${lz} min each` : ""}`, folgenAnzeigen: "Show episodes",
+    durchsuchen: "Browse …", dialogOffen: "Folder dialog is open (maybe behind the browser) …",
+    mkvGefunden: "MKV files found", hauptordner: "(main folder)", schonUmbenannt: " · this folder was renamed before",
+    extrasDa: "An extras folder already exists – it is not scanned.",
+    vorschlagOrdner: "Suggested from the folder name – press Search.", zuletzt: "Last used:",
+    passt: n => `✓ matches the season (${n} episodes)`,
+    passtNicht: (d, n) => `Note: ${d} files but ${n} episodes – extras or missing episodes?`,
+    scanStarten: "Start scan", neuScannen: "Scan again", bereitText: (s, st, d) => `Ready: ${s}, season ${st}, ${d} files`,
+    bereitWaehlen: "Choose series, season and folder.", fertigIn: s => `Done in ${s} s`, fehler: "Error",
+    ablaufAnzeigen: "Show details",
+    sicherErkannt: "episodes reliably detected", schnitt: "Ø match", ohneDatei: "episodes without file", keine: "none",
+    extras: "Extras", dauer: "Time",
+    sortierenNach: "Sort by", extrasAusblenden: "Hide extras",
+    schrittName: { tmdb: "Episode list", untertitel: "Reference subtitles", untersuchen: "Inspect files",
+                   lesen: "Read & OCR", zuordnen: "Match", umbenennen: "Rename", gesamt: "Total" },
+    uhrTitel: "Scan time", umbenanntIn: (n, sek) => `${n} files renamed (${sek}).`, sortFolge: "Episode (ascending)", sortDatei: "File / folder",
+    sortGenauAb: "Match (lowest first)", sortGenauAuf: "Match (highest first)", sortStatus: "Status (needs checking first)",
+    spDatei: "File", spFolge: "Episode", spGenau: "Match", spStatus: "Status", spNeu: "New name",
+    nichtAnfassen: "– leave as is –", zuExtras: "→ extras folder", abspielen: "▶ Play", abspielenTitel: "Play in video player",
+    vorschlagProzent: p => `suggestion ${p} %`, ohneVergleich: "no reference", ohneVergleichTitel: "No reference subtitles were available for this episode",
+    abstandTitel: "Lead over the second-best episode",
+    bExtra: "→ Extras", bVonDir: " (by you)", bGeaendert: "changed by you", bSicher: "reliable", bAusschluss: "by elimination",
+    bAusschlussTitel: "No reference subtitles for this episode – all others match", bUnsicher: "uncertain",
+    bVorschlag: e => ` – suggestion ${e}`, bNichtErkannt: "not detected",
+    hinweisArt: { playall: "“play all” title", kurz: "too short – extra?", keine_untertitel: "no subtitles", fehler: "error" },
+    liegtRichtig: "✓ already in place", inStaffel: "Move episodes into the season folder",
+    inStaffelTitel: "Episodes from CD1, CD2 … go straight into the season folder. Off = they stay in their CD folder.",
+    doppelt: "An episode is assigned twice (marked red).", rueckgaengig: "↶ Undo",
+    alleUmbenennen: "Rename all", alleUmbenennenN: (n, x) => `Rename all (${n}${x ? ` + ${x} extras` : ""})`,
+    frageUmbenennen: (n, x) => `Rename ${n} episodes${x ? ` and move ${x} extras into the extras folder` : ""}?\n\nThis can be reverted with “Undo”.`,
+    umbenannt: n => `${n} files renamed.`, frageRueck: "Undo the last renaming in this folder?",
+    zurueck: n => `${n} files renamed back.`, frageBeenden: "Quit the app?",
+    beendet: "Stopped.", beendetText: "You can close this window.",
+    apiHeute: "API today", anfragen: n => `${n} requests`, downloads: n => `, ${n} downloads`,
+    osRest: (r, l) => `<b>${r}</b> of ${l} downloads left`, keinStand: "no data",
+    ohneLimit: "TMDB has no daily limit", keinRest: "does not report a remaining quota", ohneKonto: "Gestdown needs no account",
+    neuAbfragen: "Refresh OpenSubtitles quota", uebrig: "left",
+    speichern: "Save", gespeichertUm: z => `✓ saved ${z}`, gespeichertToast: "Settings saved.",
+    pflicht: "required", schluesselLink: "View / get key ↗", schluesselLinkTitel: "Your key is shown there – or create a new one",
+    webseite: "Website ↗", testen: "Test connection", testet: "Testing …",
+    gespeichert: "✓ saved", verschluesselt: " · 🔒 encrypted", unverschluesselt: " · not encrypted",
+    entfernen: "remove", nichtGesetzt: "not set", leerUnveraendert: "leave empty = unchanged",
+    wirdEntfernt: "will be removed when saving", allgemein: "General", gestdownBenutzen: "Use Gestdown",
+    dienstText: {
+      tmdb: "Series, seasons, episode titles. The long “API Read Access Token” or the short “API Key” – either works.",
+      subdl: "Subtitles, often whole seasons at once.", subsource: "Another subtitle source (account → API).",
+      opensubtitles: "With login 20 downloads per day, without only 5.", gestdown: "Subtitles from Addic7ed. No account needed." },
+    feldText: { api_key: "API key", tmdb_api_key: "API key or read access token",
+      os_api_key: "API key (under “API consumers”)", username: "Username", password: "Password" },
+    allgemeinText: {
+      verschluesseln: "Store API keys and password encrypted", sprache: "Subtitle language (en, de, …)",
+      titel_sprache: "Language of episode titles in file names (en-US, de-DE, …)", schnell_minuten: "Quick mode: read this many minutes first",
+      gruendlich: "Always read the whole file (slower)", folgen_in_staffelordner: "Move episodes from CD folders into the season folder",
+      extras_verschieben: "Move extras into the extras folder",
+      extras_name: "Name for extras ({staffel} = season, {nr} = running number)", player: "Video player (empty = default app for .mkv)",
+      tesseract: "Path to tesseract.exe", mkvtoolnix_ordner: "MKVToolNix folder", ffmpeg: "Path to ffmpeg (empty = find automatically)" },
+    verschlWin: "Windows data protection: only your Windows account on this PC can read the values. On another PC simply enter them again – you can always look up your keys via the “View key” links above.",
+    verschlNichtWin: "Only available on Windows – stored as plain text here.",
+    andererPc: "The stored keys were encrypted on another PC or under another Windows account and cannot be read here. Please enter them again and save – use “View key” to find them on the services' websites.",
+    setupText: "RipNamer needs these programs. After installing, click “Check again” (after a winget install, restart the app first).",
+    neuPruefen: "↻ Check again", pruefe: "Checking …", optional: " · optional", download: "Download ↗", kopieren: "copy", kopiert: "Command copied",
+    setupBefehle: "Paste <code>winget</code> or <code>pip</code> commands into the command prompt (Windows key → “cmd”) and press Enter.",
+  },
+};
+let SPRACHE = "de";
+try { SPRACHE = localStorage.getItem("sprache") || "de"; } catch (e) {}   // Standard: Deutsch
+function t(schluessel, ...args) {
+  const wert = TEXTE[SPRACHE][schluessel] ?? TEXTE.de[schluessel];
+  return typeof wert === "function" ? wert(...args) : wert;
+}
+function texteAnwenden() {
+  document.documentElement.lang = SPRACHE;
+  document.title = "RipNamer";
+  document.querySelectorAll("[data-i18n]").forEach(el => el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll("[data-i18n-ph]").forEach(el => el.placeholder = t(el.dataset.i18nPh));
+  document.querySelectorAll("[data-i18n-title]").forEach(el => el.title = t(el.dataset.i18nTitle));
+  document.querySelectorAll("[data-i18n-html]").forEach(el => el.innerHTML = t(el.dataset.i18nHtml));
+  $("sp-de").classList.toggle("aktiv", SPRACHE === "de"); $("sp-en").classList.toggle("aktiv", SPRACHE === "en");
+}
+function spracheSetzen(sp) {
+  SPRACHE = sp; try { localStorage.setItem("sprache", sp); } catch (e) {}
+  texteAnwenden();
+  // dynamische Teile neu zeichnen
+  if (S.serie) serieAnzeigen(S.serie);
+  if (S.staffel != null) staffelAnzeigen(); else staffelHinweis();
+  if (S.ordnerInfo) zeigeOrdner(S.ordnerInfo);
+  if (S.ergebnisse.length) { neuZeichnen(); }
+  uhrZeichnen();
+  if (!$("s-einstellungen").classList.contains("versteckt")) einstellungenLaden();
+  if (!$("s-setup").classList.contains("versteckt")) setupLaden();
+  if (!S.poll && !S.ergebnisse.length) pruefeBereit();
+  kontingent();
+}
+
+// =====================================================================================
+//  Hilfsfunktionen
+// =====================================================================================
+const S = { serie: null, staffel: null, folgen: {}, laufzeit: null, ordner: null, ordnerInfo: null, dateienAnzahl: 0,
+            ergebnisse: [], wahl: {}, staffelVorschlag: null, poll: null, scanStatus: null };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ep2 = n => "E" + String(n).padStart(2, "0");
+const st2 = n => "S" + String(n).padStart(2, "0");
+const sauber = s => s.replace(/[<>:"/\\|?*]/g, "").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+const ja = w => ["ja", "yes", "1", "true"].includes(String(w).toLowerCase());
+const zwei = n => String(n).padStart(2, "0");
+function sekText(sek) {          // 3,4 s  ·  1:23 min
+  if (sek < 60) return (sek < 10 ? sek.toFixed(1) : Math.round(sek)).toString().replace(".", SPRACHE === "de" ? "," : ".") + " s";
+  return `${Math.floor(sek / 60)}:${zwei(Math.round(sek % 60))} min`;
+}
+function natuerlich(a, b) {      // wie natuerlich() im Python-Kern: CD2 vor CD10, t2 vor t10
+  const ta = a.toLowerCase().split(/(\d+)/), tb = b.toLowerCase().split(/(\d+)/);
+  for (let i = 0; i < Math.min(ta.length, tb.length); i++) {
+    if (ta[i] === tb[i]) continue;
+    return i % 2 ? parseInt(ta[i]) - parseInt(tb[i]) : (ta[i] < tb[i] ? -1 : 1);
+  }
+  return ta.length - tb.length;
+}
+
+async function api(pfad, daten) {
+  const opt = { headers: { "X-Sprache": SPRACHE } };
+  if (daten !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(daten),
+                                                headers: { "X-Sprache": SPRACHE, "Content-Type": "application/json" } });
+  const r = await fetch(pfad, opt);
+  const j = await r.json();
+  if (!r.ok || j.fehler) throw new Error(j.fehler || ("Fehler " + r.status));
+  return j;
+}
+function toast(text, fehler = false) {
+  const el = $("toast"); el.textContent = text; el.className = "toast" + (fehler ? " fehler" : "");
+  el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", fehler ? 9000 : 4500);
+}
+function seite(name) {
+  ["umbenennen", "einstellungen", "setup"].forEach(n => {
+    $("s-" + n).classList.toggle("versteckt", n !== name);
+    $("r-" + n).classList.toggle("aktiv", n === name);
+  });
+  if (name === "einstellungen") einstellungenLaden();
+  if (name === "setup") setupLaden();
+}
+
+// =====================================================================================
+//  1 Serie
+// =====================================================================================
+async function suchen() {
+  const q = $("suche").value.trim(); if (!q) return;
+  $("treffer").innerHTML = `<span class="leise">${t("sucht")}</span>`;
+  try {
+    const liste = await api("/api/suche?q=" + encodeURIComponent(q));
+    $("treffer").innerHTML = !liste.length ? `<span class="leise">${t("nichtsGefunden")}</span>` : liste.map(x => `
+      <div class="t" onclick="serieWaehlen(${x.id})" title="${esc(x.inhalt)}">
+        ${x.bild ? `<img src="${x.bild}" loading="lazy" alt="">` : `<div class="poster-leer">${t("keinBild")}</div>`}
+        <div><b>${esc(x.name)}</b><br><span class="leise">${esc(x.jahr)}</span></div>
+      </div>`).join("");
+  } catch (e) { $("treffer").innerHTML = ""; toast(e.message, true); }
+}
+async function serieWaehlen(id) {
+  $("treffer").innerHTML = ""; $("vorschlag").textContent = "";
+  $("serie-gewaehlt").innerHTML = `<span class="leise">${t("lade")}</span>`;
+  try {
+    const s = await api("/api/serie?id=" + id);
+    S.serie = s; S.staffel = null; S.folgen = {};
+    $("k-staffel").classList.remove("fertig");
+    ergebnisZuruecksetzen();
+    serieAnzeigen(s);
+    pruefeBereit();
+  } catch (e) { toast(e.message, true); }
+}
+function serieAnzeigen(s) {
+  $("serie-gewaehlt").innerHTML = `
+    <div class="gewaehlt">
+      ${s.bild ? `<img src="${s.bild}" alt="">` : ""}
+      <div>
+        <div class="titel">${esc(s.name)} <span class="leise">(${esc(s.jahr)})</span></div>
+        <div style="margin:6px 0">${s.imdb ? `<a class="imdb" href="${s.imdb}" target="_blank">IMDb</a>` : ""}
+          <span class="leise">TMDB ${s.id} · ${t("staffelnAnzahl", s.staffeln.length)}</span></div>
+        <button class="klein" onclick="$('suche').focus()">${t("andereSerie")}</button>
+      </div>
+    </div>`;
+  $("k-serie").classList.add("fertig");
+  $("staffeln").className = "chips";
+  $("staffeln").removeAttribute("data-i18n");
+  const sortiert = [...s.staffeln].sort((a, b) => (a.nr === 0) - (b.nr === 0) || a.nr - b.nr);
+  $("staffeln").innerHTML = sortiert.map(x => `
+    <span class="chip ${x.nr === S.staffel ? "aktiv" : ""} ${x.nr === S.staffelVorschlag && S.staffel == null ? "vorschlag" : ""}"
+      id="chip-${x.nr}" onclick="staffelWaehlen(${x.nr})">
+      ${x.nr === 0 ? t("specials") : t("staffelN", x.nr)} <small>· ${x.folgen}</small></span>`).join("");
+  staffelHinweis();
+}
+function staffelHinweis() {  // Vorschlag aus dem Ordnernamen nur anzeigen – auswählen muss man selbst
+  if (S.staffel != null || !S.serie) return;
+  const passt = S.staffelVorschlag != null && S.serie.staffeln.some(x => x.nr === S.staffelVorschlag);
+  $("staffel-info").innerHTML = `<span class="leise">${passt ? t("staffelVorschlag", S.staffelVorschlag) : t("staffelWaehlen")}</span>`;
+}
+function ergebnisZuruecksetzen() {
+  S.ergebnisse = []; S.wahl = {}; S.scanStatus = null;
+  $("ergebnis").classList.add("versteckt"); $("balken").style.width = "0"; $("log").textContent = "";
+  S.schritte = []; uhrZeichnen();
+  $("scan-knopf").textContent = t("scanStarten"); $("scan-knopf").dataset.i18n = "scanStarten";
+}
+
+// =====================================================================================
+//  2 Staffel
+// =====================================================================================
+async function staffelWaehlen(nr) {
+  if (nr !== S.staffel) ergebnisZuruecksetzen();
+  document.querySelectorAll(".chip").forEach(c => c.classList.remove("aktiv", "vorschlag"));
+  const chip = $("chip-" + nr); if (chip) chip.classList.add("aktiv");
+  $("staffel-info").innerHTML = `<span class="leise">${t("ladeFolgen")}</span>`;
+  try {
+    const st = await api(`/api/staffel?id=${S.serie.id}&nr=${nr}`);
+    S.staffel = nr; S.folgen = {}; S.laufzeit = st.laufzeit;
+    st.folgen.forEach(f => S.folgen[f.nr] = f);
+    staffelAnzeigen();
+    vergleicheAnzahl(); pruefeBereit();
+  } catch (e) { toast(e.message, true); }
+}
+function staffelAnzeigen() {
+  const folgen = Object.values(S.folgen);
+  $("staffel-info").innerHTML = `<span class="gross">${folgen.length}</span>
+    <span class="leise">${t("folgenInStaffel", S.staffel, S.laufzeit ? Math.round(S.laufzeit) : null)}</span>
+    <details style="margin-top:6px"><summary class="leise">${t("folgenAnzeigen")}</summary>
+    <div style="max-height:180px;overflow:auto;margin-top:6px;font-size:12px">${folgen.map(f =>
+      `${ep2(f.nr)} · ${esc(f.titel)} ${f.imdb ? `<a href="${f.imdb}" target="_blank">IMDb</a>` : ""}`).join("<br>")}</div></details>`;
+  $("k-staffel").classList.add("fertig");
+}
+
+// =====================================================================================
+//  3 Ordner
+// =====================================================================================
+async function ordnerLaden(pfad) {
+  pfad = pfad || $("ordner").value.trim(); if (!pfad) return;
+  try { zeigeOrdner(await api("/api/ordner?pfad=" + encodeURIComponent(pfad))); }
+  catch (e) { toast(e.message, true); }
+}
+async function ordnerDialog() {
+  toast(t("dialogOffen"));
+  try { const o = await api("/api/ordner_dialog", {}); if (!o.abgebrochen) zeigeOrdner(o); }
+  catch (e) { toast(e.message, true); }
+}
+function zeigeOrdner(o) {
+  const neuerOrdner = o.ok && o.pfad !== S.ordner;
+  S.ordnerInfo = o;
+  if (!o.ok) { $("ordner-info").className = "hinweis fehler"; $("ordner-info").textContent = o.fehler; S.ordner = null; pruefeBereit(); return; }
+  S.ordner = o.pfad; S.dateienAnzahl = o.anzahl; $("ordner").value = o.pfad;
+  const unter = o.unterordner || [];
+  const zeigeUnter = unter.length > 1 || (unter.length === 1 && unter[0].name !== "(Hauptordner)");
+  $("ordner-info").className = "hinweis";
+  $("ordner-info").innerHTML = `<span class="gross">${o.anzahl}</span> <span class="leise">${t("mkvGefunden")}</span>`
+    + (o.log_vorhanden ? `<span class="leise">${t("schonUmbenannt")}</span>` : "")
+    + (zeigeUnter ? `<div class="unter leise">${unter.map(u => `📁 ${esc(u.name === "(Hauptordner)" ? t("hauptordner") : u.name)}: ${u.anzahl}`).join(" &nbsp; ")}</div>` : "")
+    + (o.extras_vorhanden ? `<div class="unter leise">${t("extrasDa")}</div>` : "");
+  $("k-ordner").classList.add("fertig");
+  S.staffelVorschlag = o.staffel_vorschlag;
+  if (neuerOrdner && S.staffel != null) {   // neuer Ordner: Staffel bewusst neu wählen lassen
+    S.staffel = null; S.folgen = {}; S.laufzeit = null;
+    $("k-staffel").classList.remove("fertig");
+    ergebnisZuruecksetzen();
+  }
+  if (S.serie) serieAnzeigen(S.serie);
+  if (!S.serie && o.serie_vorschlag) {
+    $("suche").value = o.serie_vorschlag;
+    $("vorschlag").textContent = t("vorschlagOrdner");
+  }
+  vergleicheAnzahl(); pruefeBereit();
+}
+function vergleicheAnzahl() {
+  const n = Object.keys(S.folgen).length;
+  if (!S.ordner || !n) return;
+  $("ordner-info").querySelectorAll(".vgl").forEach(x => x.remove());
+  const el = document.createElement("div"); el.className = "vgl";
+  const gleich = S.dateienAnzahl === n;
+  el.style.color = gleich ? "var(--ok)" : "var(--warn)";
+  el.textContent = gleich ? t("passt", n) : t("passtNicht", S.dateienAnzahl, n);
+  $("ordner-info").appendChild(el);
+}
+function pruefeBereit(textAuch = true) {
+  const ok = S.serie && S.staffel != null && S.ordner;
+  $("scan-knopf").disabled = !ok || !!S.poll;
+  if (!textAuch || S.poll) return;
+  if (S.scanStatus && S.scanStatus.fertig && S.ergebnisse.length) { $("scan-text").textContent = t("fertigIn", Math.round(S.scanStatus.dauer)); return; }
+  $("scan-text").textContent = ok ? t("bereitText", S.serie.name, S.staffel, S.dateienAnzahl) : t("bereitWaehlen");
+}
+function quelleText(q) {  // Herkunftsangabe vom Server (deutsch) für die englische Oberfläche übersetzen
+  if (SPRACHE !== "en" || !q) return q || "";
+  return q.replace(/erste (\d+) min/, "first $1 min").replace("ganze Datei", "whole file")
+          .replace(/(\d+) Bilder/, "$1 images").replace("Textspur", "text track");
+}
+
+// =====================================================================================
+//  4 Scan und Ergebnis
+// =====================================================================================
+async function scanStarten() {
+  try {
+    await api("/api/scan", { id: S.serie.id, staffel: S.staffel, ordner: S.ordner });
+    $("scan-knopf").disabled = true; $("ergebnis").classList.add("versteckt");
+    S.schritte = []; uhrZeichnen();
+    $("balken").style.width = "0"; $("log-box").open = false;
+    S.poll = setInterval(status, 700);
+  } catch (e) { toast(e.message, true); }
+}
+// ---------- Stoppuhr ----------
+function uhrZeichnen() {
+  const jetzt = Date.now() / 1000 - (S.uhrOffset || 0);
+  const liste = (S.schritte || []).map(x => ({ ...x, dauer: x.laeuft ? jetzt - x.start : x.dauer }));
+  const gesamt = liste.reduce((a, x) => a + x.dauer, 0);
+  const uhr = $("uhr");
+  const sek = S.poll ? Math.floor(gesamt) : Math.round(gesamt);   // nach dem Scan gerundet wie „Fertig in …“
+  uhr.textContent = `⏱ ${zwei(Math.floor(sek / 60))}:${zwei(sek % 60)}`;
+  uhr.title = t("uhrTitel"); uhr.classList.toggle("laeuft", !!S.poll);
+  const namen = t("schrittName");
+  $("schritte").innerHTML = liste.map(x => `<span class="s ${x.laeuft ? "laeuft" : ""}">${namen[x.key] || x.key}<b>${sekText(x.dauer)}</b></span>`).join("")
+    + (liste.length && !S.poll ? `<span class="s gesamt">${namen.gesamt}<b>${sekText(gesamt)}</b></span>` : "");
+}
+setInterval(() => { if (S.poll) uhrZeichnen(); }, 200);
+
+async function status() {
+  let s; try { s = await api("/api/status"); } catch (e) { return; }
+  S.uhrOffset = Date.now() / 1000 - s.jetzt; S.schritte = s.schritte || []; uhrZeichnen();
+  $("balken").style.width = (s.fertig ? 100 : Math.max(3, (s.n ? s.i / s.n : 0) * 100)) + "%";
+  $("scan-text").textContent = s.fehler ? `${t("fehler")}: ${s.fehler}` : s.fertig ? t("fertigIn", Math.round(s.dauer))
+      : `${s.schritt} ${s.n ? `(${s.i}/${s.n}) ${s.datei}` : ""}`;
+  $("log").textContent = (s.zeilen || []).join("\n"); $("log").scrollTop = 1e9;
+  if (s.laeuft) return;
+  clearInterval(S.poll); S.poll = null; pruefeBereit(false); kontingent(); uhrZeichnen();
+  if (s.fehler) { $("log-box").open = true; toast(s.fehler, true); }
+  if (s.fertig) { S.scanStatus = s; S.extrasMuster = s.extras_muster; S.extrasStart = s.extras_start || 1; $("scan-knopf").textContent = t("neuScannen"); $("scan-knopf").dataset.i18n = "neuScannen"; zeigeErgebnis(s.ergebnisse); }
+}
+
+const standardWahl = e => e.ep != null ? e.ep : (e.extra_vorschlag ? "extras" : null);
+function extrasNummern() {       // gleiche Nummerierung wie beim Umbenennen im Python-Kern
+  const neu = S.ergebnisse.map(e => e.datei)
+    .filter(d => S.wahl[d] === "extras" && !d.toLowerCase().startsWith("extras/")).sort(natuerlich);
+  S.extrasNr = {}; neu.forEach((d, i) => S.extrasNr[d] = (S.extrasStart || 1) + i);
+}
+function zielPfad(datei, wahl) {
+  const teile = datei.split("/"), name = teile.pop();
+  if (wahl === "extras") {
+    if (datei.toLowerCase().startsWith("extras/")) return datei;
+    const nr = S.extrasNr && S.extrasNr[datei], endung = (name.match(/\.[^.]+$/) || [".mkv"])[0];
+    const neu = nr ? sauber((S.extrasMuster || "Staffel {staffel} - Extras {nr}").replace("{staffel}", S.staffel).replace("{nr}", zwei(nr))) + endung : name;
+    return ["extras", ...teile, neu].join("/");
+  }
+  const f = S.folgen[wahl]; if (!f) return "";
+  const neu = sauber(`${S.serie.name} - ${st2(S.staffel)}${ep2(wahl)} - ${f.titel}`) + ".mkv";
+  return $("instaffel").checked ? neu : [...teile, neu].join("/");
+}
+function zeigeErgebnis(liste) {
+  S.ergebnisse = liste; S.wahl = {};
+  liste.forEach(e => S.wahl[e.datei] = standardWahl(e));
+  $("extras-aus").checked = Object.values(S.wahl).filter(w => w === "extras").length > 10;
+  $("ergebnis").classList.remove("versteckt");
+  neuZeichnen();
+  $("sortierung").value = "folge"; sortieren();
+}
+function neuZeichnen() {
+  const sortierung = $("sortierung").value;
+  $("tabelle").innerHTML = S.ergebnisse.map((e, i) => zeileHtml(e, i)).join("");
+  aktualisieren(); $("sortierung").value = sortierung; sortieren();
+}
+function zeileHtml(e, i) {
+  const optionen = [`<option value="">${t("nichtAnfassen")}</option>`, `<option value="extras">${t("zuExtras")}</option>`].concat(
+    Object.values(S.folgen).map(f => `<option value="${f.nr}">${ep2(f.nr)} · ${esc(f.titel)}</option>`)).join("");
+  return `<tr id="z${i}">
+    <td class="datei"><span class="dateiname">${esc(e.datei)}</span><br><span class="leise">${e.dauer ? Math.round(e.dauer) + " min" : ""} ${esc(quelleText(e.quelle))}${e.zeit >= 0.05 ? ` · ⏱ ${sekText(e.zeit)}` : ""}</span></td>
+    <td><select onchange="wahlGeaendert(${i}, this.value)">${optionen}</select></td>
+    <td class="genau-zelle"></td><td class="status-zelle"></td><td class="neu"></td>
+    <td><div class="aktionen">
+      <button class="klein" title="${t("abspielenTitel")}" onclick="abspielen(${i})">${t("abspielen")}</button>
+      <span class="imdb-zelle"></span></div></td>
+  </tr>`;
+}
+function wahlGeaendert(i, wert) {
+  S.wahl[S.ergebnisse[i].datei] = wert === "extras" ? "extras" : wert ? parseInt(wert) : null;
+  aktualisieren();
+}
+function aktualisieren() {
+  extrasNummern();
+  const zaehler = {};
+  Object.values(S.wahl).forEach(w => { if (typeof w === "number") zaehler[w] = (zaehler[w] || 0) + 1; });
+  let sicher = 0, summe = 0, anzahlWerte = 0, doppelt = false, umzubenennen = 0, extras = 0;
+  S.ergebnisse.forEach((e, i) => {
+    const z = $("z" + i); if (!z) return;
+    const wahl = S.wahl[e.datei], istExtra = wahl === "extras", ep = istExtra ? null : wahl;
+    const sel = z.querySelector("select"); sel.value = wahl || "";
+    const istDoppelt = !!ep && zaehler[ep] > 1;
+    sel.classList.toggle("doppelt", istDoppelt); if (istDoppelt) doppelt = true;
+    const manuell = wahl !== standardWahl(e);
+    const top = Object.fromEntries(e.top || []);
+    const wert = !ep || (e.status === "AU" && !manuell) ? null : top[ep] !== undefined ? top[ep] : (ep === e.vorschlag ? e.score : null);
+    const farbe = wert == null ? "var(--leise)" : wert >= .5 ? "var(--ok)" : wert >= .25 ? "var(--warn)" : "var(--schlecht)";
+    z.querySelector(".genau-zelle").innerHTML = wert == null
+      ? `<span class="leise">${!ep && e.status === "??" ? t("vorschlagProzent", Math.round(e.score * 100))
+          : e.status === "AU" && !manuell ? `<span title="${t("ohneVergleichTitel")}">${t("ohneVergleich")}</span>` : "–"}</span>`
+      : `<div class="genau"><div class="mini"><div style="width:${Math.round(wert * 100)}%;background:${farbe}"></div></div>
+         <b style="color:${farbe}">${Math.round(wert * 100)} %</b>${!manuell && e.abstand ? `<span class="leise" title="${t("abstandTitel")}">+${Math.round(e.abstand * 100)}</span>` : ""}</div>`;
+    const hinweis = e.hinweis_art ? t("hinweisArt")[e.hinweis_art] : t("bNichtErkannt");
+    let badge;
+    if (istExtra) badge = `<span class="badge b-extra" title="${esc(e.hinweis)}">${t("bExtra")}${manuell ? t("bVonDir") : ""}</span>`;
+    else if (manuell) badge = `<span class="badge b-manuell">${t("bGeaendert")}</span>`;
+    else if (e.status === "OK") badge = `<span class="badge b-OK">${t("bSicher")}</span>`;
+    else if (e.status === "AU") badge = `<span class="badge b-AU" title="${t("bAusschlussTitel")}">${t("bAusschluss")}</span>`;
+    else if (e.status === "??") badge = `<span class="badge b-unsicher">${t("bUnsicher")}${e.vorschlag ? t("bVorschlag", ep2(e.vorschlag)) : ""}</span>`;
+    else badge = `<span class="badge b-aus" title="${esc(e.hinweis)}">${esc(hinweis)}</span>`;
+    z.querySelector(".status-zelle").innerHTML = badge;
+    const neu = wahl ? zielPfad(e.datei, wahl) : "";
+    z.querySelector(".neu").textContent = neu === e.datei ? t("liegtRichtig") : neu;
+    if (neu && neu !== e.datei) { umzubenennen++; if (istExtra) extras++; }
+    const f = ep ? S.folgen[ep] : null;
+    const link = f ? (f.imdb || (S.serie.imdb ? S.serie.imdb + `episodes/?season=${S.staffel}` : null)) : null;
+    z.querySelector(".imdb-zelle").innerHTML = link ? `<a class="imdb" href="${link}" target="_blank" title="${esc(f.titel)}">IMDb ↗</a>` : "";
+    if (!manuell && e.status === "OK") sicher++;
+    if (wert != null) { summe += wert; anzahlWerte++; }
+  });
+  const ohne = Object.values(S.folgen).filter(f => !zaehler[f.nr]).map(f => ep2(f.nr));
+  const nFolgen = S.ergebnisse.filter(e => S.wahl[e.datei] !== "extras").length;
+  const nExtras = Object.values(S.wahl).filter(w => w === "extras").length;
+  const dauer = S.scanStatus && S.scanStatus.dauer ? `<div><div class="w">${Math.round(S.scanStatus.dauer)} s</div><div class="leise">${t("dauer")}</div></div>` : "";
+  $("zusammenfassung").innerHTML = `
+    <div><div class="w" style="color:var(--ok)">${sicher} / ${nFolgen}</div><div class="leise">${t("sicherErkannt")}</div></div>
+    <div><div class="w">${anzahlWerte ? Math.round(summe / anzahlWerte * 100) : 0} %</div><div class="leise">${t("schnitt")}</div></div>
+    <div><div class="w" style="color:${ohne.length ? "var(--warn)" : "var(--ok)"}">${ohne.length || t("keine")}</div>
+      <div class="leise">${t("ohneDatei")}${ohne.length ? ": " + ohne.join(", ") : ""}</div></div>
+    <div><div class="w" style="color:#c297ff">${nExtras}</div><div class="leise">${t("extras")}</div></div>${dauer}`;
+  $("umbenennen-knopf").disabled = doppelt || !umzubenennen;
+  $("umbenennen-knopf").textContent = umzubenennen ? t("alleUmbenennenN", umzubenennen - extras, extras) : t("alleUmbenennen");
+  $("knopf-hinweis").textContent = doppelt ? t("doppelt") : "";
+  extrasFiltern();
+}
+function extrasFiltern() {
+  const aus = $("extras-aus").checked;
+  S.ergebnisse.forEach((e, i) => { const z = $("z" + i); if (z) z.classList.toggle("versteckt", aus && S.wahl[e.datei] === "extras"); });
+}
+function sortieren() {
+  if (!S.ergebnisse.length) return;
+  const E = S.ergebnisse, art = $("sortierung").value;
+  const rang = { "??": 0, "AU": 1, "OK": 2, "-": 3 };
+  const genau = e => { const w = S.wahl[e.datei], top = Object.fromEntries(e.top || []);
+                       return typeof w === "number" && top[w] !== undefined ? top[w] : (w === "extras" ? 2 : -1); };
+  const folge = e => { const w = S.wahl[e.datei]; return typeof w === "number" ? w : w === "extras" ? 1e4 : 2e4; };
+  const nat = (a, b) => a.datei.localeCompare(b.datei, "de", { numeric: true });
+  const vgl = {
+    folge: (a, b) => folge(E[a]) - folge(E[b]) || nat(E[a], E[b]),
+    datei: (a, b) => nat(E[a], E[b]),
+    genau_ab: (a, b) => genau(E[a]) - genau(E[b]),
+    genau_auf: (a, b) => genau(E[b]) - genau(E[a]),
+    status: (a, b) => (rang[E[a].status] ?? 4) - (rang[E[b].status] ?? 4) || folge(E[a]) - folge(E[b]),
+  }[art];
+  const tb = $("tabelle");
+  E.map((e, i) => i).sort(vgl).forEach(i => tb.appendChild($("z" + i)));
+  extrasFiltern();
+}
+async function abspielen(i) {
+  try { await api("/api/abspielen", { datei: S.ergebnisse[i].datei }); } catch (e) { toast(e.message, true); }
+}
+async function umbenennen() {
+  const liste = S.ergebnisse.map(e => ({ datei: e.datei, ep: S.wahl[e.datei] || null }));
+  const nEx = liste.filter(x => x.ep === "extras").length, n = liste.filter(x => x.ep && x.ep !== "extras").length;
+  if (!confirm(t("frageUmbenennen", n, nEx))) return;
+  try {
+    const r = await api("/api/umbenennen", { zuordnung: liste, in_staffelordner: $("instaffel").checked });
+    S.extrasStart = r.extras_start || S.extrasStart;
+    S.schritte = (S.schritte || []).filter(x => x.key !== "umbenennen").concat([{ key: "umbenennen", dauer: r.dauer, laeuft: false }]);
+    uhrZeichnen();
+    toast(t("umbenanntIn", r.anzahl, sekText(r.dauer))); neueNamenUebernehmen(r.ergebnisse);
+  } catch (e) { toast(e.message, true); }
+}
+async function rueckgaengig() {
+  if (!confirm(t("frageRueck"))) return;
+  try {
+    const r = await api("/api/rueckgaengig", {});
+    S.extrasStart = r.extras_start || S.extrasStart;
+    toast(t("zurueck", r.anzahl)); neueNamenUebernehmen(r.ergebnisse);
+  } catch (e) { toast(e.message, true); }
+}
+function neueNamenUebernehmen(neu) {
+  const wahl = S.ergebnisse.map(e => S.wahl[e.datei]);
+  S.ergebnisse = neu; S.wahl = {};
+  neu.forEach((e, i) => { S.wahl[e.datei] = wahl[i]; $("z" + i).querySelector(".dateiname").textContent = e.datei; });
+  aktualisieren();
+}
+
+// =====================================================================================
+//  Fußleiste: API-Kontingente
+// =====================================================================================
+async function kontingent(neu) {
+  let d; try { d = await api("/api/kontingent" + (neu ? "?neu=1" : "")); } catch (e) { return; }
+  const anfr = x => `<span class="leise">${t("anfragen", (x && x.anfragen) || 0)}${x && x.downloads ? t("downloads", x.downloads) : ""}</span>`;
+  const rest = x => x && x.rest_header ? ` · ${esc(x.rest_header)} ${t("uebrig")}` : "";
+  const dienst = (name, titel, inhalt) => `<div class="d"><b title="${titel}">${name}</b> ${inhalt}</div>`;
+  const os = d.OpenSubtitles || {};
+  let osText = `<span class="leise">${t("keinStand")}</span>`;
+  if (os.os_rest != null) {
+    const lim = os.os_limit || 20, r = os.os_rest;
+    osText = `<span class="${r > lim * .4 ? "rest-gut" : r > 0 ? "rest-knapp" : "rest-leer"}">${t("osRest", r, lim)}</span>`;
+  }
+  $("kontingent").innerHTML = [
+    `<span class="titel">${t("apiHeute")}</span>`,
+    dienst("TMDB", t("ohneLimit"), anfr(d.TMDB)),
+    dienst("SubDL", "SubDL " + t("keinRest"), anfr(d.SubDL) + rest(d.SubDL)),
+    dienst("Gestdown", t("ohneKonto"), anfr(d.Gestdown)),
+    dienst("SubSource", "SubSource " + t("keinRest"), anfr(d.SubSource) + rest(d.SubSource)),
+    dienst("OpenSubtitles", "", osText + " · " + anfr(os)),
+    `<button class="klein" style="margin-left:auto" onclick="kontingent(true)" title="${t("neuAbfragen")}">↻</button>`,
+  ].join("");
+}
+
+// =====================================================================================
+//  Einstellungen
+// =====================================================================================
+const DIENSTE = [
+  { id: "tmdb", name: "TMDB", pflicht: true, link: "https://www.themoviedb.org/settings/api", felder: ["api_key"] },
+  { id: "subdl", name: "SubDL", link: "https://subdl.com/panel/api", felder: ["api_key"] },
+  { id: "subsource", name: "SubSource", link: "https://subsource.net/api", felder: ["api_key"] },
+  { id: "opensubtitles", name: "OpenSubtitles", link: "https://www.opensubtitles.com/consumers", felder: ["api_key", "username", "password"] },
+  { id: "gestdown", name: "Gestdown", link: "https://www.gestdown.info/", felder: [] },
+];
+const ALLGEMEIN = [["verschluesseln", "schalter"], ["sprache"], ["titel_sprache"], ["schnell_minuten"], ["gruendlich", "schalter"],
+  ["folgen_in_staffelordner", "schalter"], ["extras_verschieben", "schalter"], ["extras_name"], ["player"], ["tesseract"], ["mkvtoolnix_ordner"], ["ffmpeg"]];
+let EINST = null;
+
+function feldLabel(dienst, feld) {
+  const ft = t("feldText");
+  if (feld === "api_key" && dienst === "tmdb") return ft.tmdb_api_key;
+  if (feld === "api_key" && dienst === "opensubtitles") return ft.os_api_key;
+  return ft[feld];
+}
+async function einstellungenLaden() {
+  try { EINST = await api("/api/einstellungen"); } catch (e) { toast(e.message, true); return; }
+  $("e-datei").textContent = EINST.datei;
+  const kaputt = EINST.nicht_entschluesselbar || [];
+  $("e-warnung").classList.toggle("versteckt", !kaputt.length);
+  $("e-warnung").textContent = kaputt.length ? t("andererPc") : "";
+  const f = EINST.felder;
+  const geheimFeld = (ab, feld) => {
+    const x = f[ab][feld], istPw = feld === "password";
+    const status = x.gesetzt
+      ? `<span style="color:var(--ok)">${t("gespeichert")}${x.ende ? " (…" + esc(x.ende) + ")" : ""}${x.verschluesselt ? t("verschluesselt") : (EINST.windows ? t("unverschluesselt") : "")}</span>
+         <a href="#" onclick="feldLoeschen('${ab}','${feld}');return false" style="margin-left:8px">${t("entfernen")}</a>`
+      : `<span class="leise">${t("nichtGesetzt")}</span>`;
+    const wert = feld === "username" && x.anzeige ? esc(x.anzeige) : "";
+    return `<div class="feld"><label>${feldLabel(ab, feld)}</label>
+      <div class="zeile"><input type="${istPw ? "password" : "text"}" data-ab="${ab}" data-feld="${feld}" data-geheim="1"
+        value="${wert}" placeholder="${x.gesetzt && !wert ? t("leerUnveraendert") : ""}" autocomplete="off">
+        ${istPw ? `<button class="klein" onclick="const i=this.previousElementSibling;i.type=i.type==='password'?'text':'password'">👁</button>` : ""}</div>
+      <div class="geheim-status" id="st-${ab}-${feld}">${status}</div></div>`;
+  };
+  const allgemein = t("allgemeinText");
+  $("e-formular").innerHTML = DIENSTE.map(d => `
+    <section class="karte">
+      <div class="kopf"><h3>${d.name} ${d.pflicht ? `<span class="badge b-AU">${t("pflicht")}</span>` : ""}</h3>
+        <a href="${d.link}" target="_blank" title="${t("schluesselLinkTitel")}">${d.id === "gestdown" ? t("webseite") : t("schluesselLink")}</a></div>
+      <div class="leise" style="margin-bottom:10px">${t("dienstText")[d.id]}</div>
+      ${d.id === "gestdown" ? `<div class="schalterzeile"><input type="checkbox" id="gestdown-aktiv" data-ab="gestdown" data-feld="aktiv" data-schalter="1"
+           ${ja(f.gestdown.aktiv.wert) ? "checked" : ""}><label for="gestdown-aktiv">${t("gestdownBenutzen")}</label></div>` : ""}
+      ${d.felder.map(feld => geheimFeld(d.id, feld)).join("")}
+      <button onclick="testen('${d.id}', this)">${t("testen")}</button>
+      <div class="testergebnis" id="test-${d.id}"></div>
+    </section>`).join("")
+    + `<section class="karte"><div class="kopf"><h3>${t("allgemein")}</h3></div>` + ALLGEMEIN.map(([feld, art]) => {
+      const x = f.allgemein[feld]; if (!x) return "";
+      if (art === "schalter") return `<div class="schalterzeile"><input type="checkbox" id="a-${feld}" data-ab="allgemein" data-feld="${feld}" data-schalter="1"
+          ${ja(x.wert) ? "checked" : ""}><label for="a-${feld}">${allgemein[feld]}</label></div>`
+          + (feld === "verschluesseln" ? `<div class="hilfe">${EINST.windows ? t("verschlWin") : t("verschlNichtWin")}</div>` : "");
+      return `<div class="feld"><label>${allgemein[feld]}</label><input type="text" data-ab="allgemein" data-feld="${feld}" value="${esc(x.wert)}"></div>`;
+    }).join("") + `</section>`;
+  $("e-gespeichert").textContent = "";
+}
+function formularWerte() {
+  const werte = {};
+  document.querySelectorAll("#e-formular [data-feld]").forEach(el => {
+    const ab = el.dataset.ab, feld = el.dataset.feld;
+    let wert = el.dataset.schalter ? (el.checked ? "ja" : "nein") : el.value.trim();
+    if (el.dataset.geheim) {
+      if (el.dataset.loeschen) wert = "";
+      else if (!wert) return;                                            // leer = unverändert
+      else if (feld === "username" && EINST.felder[ab][feld].anzeige === wert) return;
+    }
+    (werte[ab] = werte[ab] || {})[feld] = wert;
+  });
+  return werte;
+}
+function feldLoeschen(ab, feld) {
+  const el = document.querySelector(`#e-formular [data-ab="${ab}"][data-feld="${feld}"]`);
+  el.value = ""; el.dataset.loeschen = "1";
+  $(`st-${ab}-${feld}`).innerHTML = `<span style="color:var(--warn)">${t("wirdEntfernt")}</span>`;
+}
+async function einstellungenSpeichern() {
+  try {
+    await api("/api/einstellungen", { werte: formularWerte() });
+    await einstellungenLaden();
+    $("e-gespeichert").textContent = t("gespeichertUm", new Date().toLocaleTimeString(SPRACHE === "en" ? "en-GB" : "de-DE"));
+    toast(t("gespeichertToast"));
+    const st = await api("/api/start"); $("tmdb-warnung").classList.toggle("versteckt", !st.tmdb_fehlt);
+    kontingent();
+  } catch (e) { toast(e.message, true); }
+}
+async function testen(dienst, knopf) {
+  const ziel = $("test-" + dienst);
+  ziel.className = "testergebnis leise"; ziel.textContent = t("testet"); knopf.disabled = true;
+  try {
+    const r = await api("/api/testen", { dienst, werte: formularWerte() });
+    ziel.className = "testergebnis " + (r.ok ? "ok" : "fehler"); ziel.textContent = (r.ok ? "✓ " : "✗ ") + r.meldung;
+    kontingent();
+  } catch (e) { ziel.className = "testergebnis fehler"; ziel.textContent = "✗ " + e.message; }
+  knopf.disabled = false;
+}
+
+// =====================================================================================
+//  Setup
+// =====================================================================================
+async function setupLaden() {
+  $("setup-liste").innerHTML = `<span class="leise">${t("pruefe")}</span>`;
+  let liste; try { liste = await api("/api/setup"); } catch (e) { toast(e.message, true); return; }
+  $("setup-liste").innerHTML = liste.map(p => `
+    <div class="setup-zeile">
+      <div class="symbol">${p.ok ? "✅" : p.pflicht ? "❌" : "⚠️"}</div>
+      <div><b>${esc(p.name)}</b><br><span class="leise" style="font-size:12px">${esc(p.wofuer)}${p.pflicht ? "" : t("optional")}</span></div>
+      <div style="font-size:13px" class="${p.ok ? "" : "leise"}">${esc(p.details)}
+        ${p.befehl ? `<div style="margin-top:4px"><code>${esc(p.befehl)}</code>
+          <button class="klein" data-befehl="${esc(p.befehl)}" onclick="navigator.clipboard.writeText(this.dataset.befehl);toast(t('kopiert'))">${t("kopieren")}</button></div>` : ""}</div>
+      <div><a href="${p.link}" target="_blank"><button class="${p.ok ? "" : "blau"}">${t("download")}</button></a></div>
+    </div>`).join("");
+}
+
+// =====================================================================================
+//  Beenden und Start
+// =====================================================================================
+async function beenden() {
+  if (!confirm(t("frageBeenden"))) return;
+  try { await api("/api/beenden", {}); } catch (e) {}
+  document.body.innerHTML = `<main><h2>${t("beendet")}</h2><p class="leise">${t("beendetText")}</p></main>`;
+}
+(async () => {
+  texteAnwenden(); pruefeBereit(); aktualisierenKnopf();
+  kontingent(); setInterval(kontingent, 15000);
+  try {
+    const st = await api("/api/start");
+    $("tmdb-warnung").classList.toggle("versteckt", !st.tmdb_fehlt);
+    if (st.tmdb_fehlt || (st.nicht_entschluesselbar || []).length) seite("einstellungen");
+    if (st.letzter_ordner) { $("ordner").value = st.letzter_ordner; ordnerLaden(st.letzter_ordner); }
+    if (st.letzte_serie) $("vorschlag").innerHTML =
+      `${t("zuletzt")} <a href="#" onclick="serieWaehlen(${st.letzte_serie.id});return false">${esc(st.letzte_serie.name)}</a>`;
+  } catch (e) {}
+  $("suche").focus();
+})();
+function aktualisierenKnopf() { $("umbenennen-knopf").textContent = t("alleUmbenennen"); }
+</script>
+</body>
+</html>
