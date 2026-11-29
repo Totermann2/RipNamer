@@ -14,7 +14,7 @@ CD1/title_t03.mkv   →   The Big Bang Theory - S07E05 - The Workplace Proximity
 CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 ```
 
-🇬🇧 English version: [README.md](README.md)
+🇬🇧 English version: [README.md](README.md) · 📝 Änderungen: [CHANGELOG.de.md](CHANGELOG.de.md)
 
 ---
 
