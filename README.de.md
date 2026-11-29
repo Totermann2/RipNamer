@@ -1,4 +1,6 @@
-# RipNamer 🎬
+<p align="center"><img src="assets/banner.png" alt="RipNamer – Blu-ray- und DVD-Rips automatisch umbenennen" width="800"></p>
+
+# RipNamer
 
 **Erkennt Serienfolgen in MKV-Dateien anhand ihrer Untertitel und benennt sie automatisch um.**
 
@@ -26,7 +28,8 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Unterordner pro Disc** (`Staffel 8/CD1`, `Staffel 8/CD2` …) werden mitgescannt, Folgen landen im Staffelordner
 - **Extras** („Alle abspielen“, kurze Clips, Dateien ohne Untertitel) wandern nach `extras/CD1`, `extras/CD2` … und heißen `Staffel 8 - Extras 01.mkv`, `… 02` … (Muster einstellbar, die Nummerierung zählt hinter vorhandenen Extras weiter) – nichts geht verloren
 - **Prüfen vor dem Umbenennen**: Genauigkeit pro Datei, Datei im Video-Player abspielen, Folge auf IMDb öffnen, Zuordnung korrigieren, Liste sortieren
-- **Rückgängig** – jede Umbenennung wird protokolliert und lässt sich umkehren
+- **Rückgängig** – jede Umbenennung wird protokolliert und lässt sich umkehren (auch getauschte Namen)
+- **Sortierte Serien prüfen** (Reiter *Prüfen*) – liest alle Staffeln einer schon sortierten Serie und meldet nur, was nicht passt: „S03E04 ist eigentlich Folge 6“, vertauschte oder doppelte Folgen, fehlende Folgen, Folgennummern, die es laut TMDB nicht gibt. Falsche Namen lassen sich mit einem Klick korrigieren
 - **Zeituhr** – Laufzeit des Scans live, dazu die Dauer jedes Schritts (Folgenliste, Vergleichs-Untertitel, Dateien untersuchen, Lesen & Texterkennung, Zuordnen, Umbenennen) und die Lesezeit pro Datei
 - **Oberfläche im Browser, auf Deutsch** (oben rechts auf Englisch umschaltbar), Einstellungsseite mit Verbindungstests, Setup-Seite, die alle nötigen Programme prüft
 - **Portabel** – alles (Einstellungen, Zwischenspeicher, Protokoll) liegt im Programmordner. Ordner löschen, und alles ist weg
@@ -96,6 +99,20 @@ Im Reiter **Einstellungen** eintragen und **Verbindung testen** drücken – die
 4. **Scan starten** – der Fortschritt läuft live mit. Danach siehst du pro Datei: erkannte Folge, Genauigkeit, Status, neuen Namen, **▶ Abspielen** und **IMDb ↗**. Liste sortieren, Extras ausblenden oder jede Zuordnung über die Auswahlliste ändern.
 5. **Alle umbenennen** – Folgen kommen in den Staffelordner, Extras als `Staffel 8 - Extras 01.mkv` … nach `extras/<CD-Ordner>/`, leere CD-Ordner werden entfernt. **Rückgängig** stellt alles wieder her.
 
+### Sortierte Serie prüfen (Reiter *Prüfen*)
+
+1. **Serienordner** wählen – den Ordner der Serie mit `Season 1`, `Season 2` … darin (Netzwerkpfade gehen). Staffel und Folge kommen aus den Dateinamen (`S03E04`, auch Doppelfolgen wie `S01E01-E02`). Staffeln, die nicht geprüft werden sollen, einfach anklicken. Extras-Ordner werden übersprungen.
+2. **Serie** – wird aus dem Ordnernamen gesucht, einmal anklicken.
+3. **Prüfung starten** – liest pro Datei die ersten Minuten der Untertitel (wie beim Umbenennen) und vergleicht mit allen Folgen der Staffel. Läuft im Hintergrund, kann abgebrochen werden.
+
+Angezeigt werden nur Dateien, die **nicht** passen: **falsch** (der Inhalt ist eindeutig eine andere Folge – mit Vorschlag für den richtigen Namen), **unsicher**, **doppelt**, **gibt es nicht** (Folgennummer laut TMDB nicht vorhanden), **nicht prüfbar** (keine Untertitel in der Datei oder kein Vergleichs-Untertitel). Dazu pro Staffel die fehlenden Folgen. **TMDB zählt anders**: Zählt TMDB eine Doppelfolge als eine Folge (z. B. Scrubs „My Finale“ = nur E18, bei IMDb E18 + E19), sucht das Programm trotzdem Vergleichs-Untertitel für E19 und meldet die Datei nicht als Fehler, sondern nur als Hinweis. **✓ Passt so** merkt sich eine Datei als korrekt (`data/check_exceptions.json`, gilt solange die Datei unverändert bleibt) – sie wird dann nicht mehr gemeldet. **Aktion per Häkchen**: Korrekturvorschläge und eindeutige Duplikate sind vorab angehakt, **✓ Fertig** erledigt alles in einem Durchgang (ein Rückgängig für alles). **🗑 Aussortieren** (bei doppelten Dateien) verschiebt die Datei nach `_aussortiert/` im Serienordner – mit einer `.ignore`-Datei, damit Jellyfin sie nicht zeigt; Rückgängig geht auch. **Endgültig löschen …** löscht danach alle Dateien in `_aussortiert` (mit Liste und Sicherheitsabfrage). Einfacher: beim Duplikat „🗑 Löschen“ anhaken und „Fertig“ – vor dem Löschen kommt ein eigenes Bestätigungsfenster. Ist eine Datei doppelt so lang und fehlt die Folge danach (Finale als ein Titel auf der DVD), wird das als Hinweis statt als fehlende Folge angezeigt. Mit den Schaltern lassen sich auch passende Dateien und abweichende Folgentitel einblenden. **Ausgewählte korrigieren** benennt die angehakten Dateien im selben Ordner um, **Rückgängig** macht es wieder rückgängig.
+
+### Bibliothek (Reiter *Bibliothek*)
+
+Einmal den **Stammordner** eintragen, in dem deine Serien liegen (z. B. `\\SERVER\Media\Shows`, auch mehrere). Dann siehst du alle Serien mit Staffeln, Folgenzahl und dem Ergebnis der letzten Prüfung. **📂 Öffnen** öffnet den Ordner im Explorer, **🔍 Prüfen** springt in den Reiter *Prüfen* (die Serie von TMDB wird übernommen), **✎ Umbenennen** pro Staffel in den Reiter *Umbenennen*.
+
+Darunter die **Liste der fehlenden Folgen**: Sie wird bei jeder Prüfung automatisch aktualisiert (gespeichert in `data/missing.json`). Abhaken, was nachgerippt ist, eine Notiz dazuschreiben (z. B. „DVD 3“) oder den Staffelordner öffnen.
+
 Status: **sicher** · **per Ausschluss** (für diese Folge gab es keine Vergleichs-Untertitel, alle anderen passen – kurz prüfen) · **unsicher** (wird nur umbenannt, wenn du eine Folge auswählst) · **→ Extras**.
 
 ### Kommandozeile
@@ -104,9 +121,10 @@ Status: **sicher** · **per Ausschluss** (für diese Folge gab es keine Vergleic
 python series_renamer.py "\\SERVER\Medien\The Big Bang Theory\Season 7"              # nur Vorschau
 python series_renamer.py "…\Season 7" --serie "The Big Bang Theory" --ausfuehren     # umbenennen
 python series_renamer.py "…\Season 7" --rueckgaengig                                  # rückgängig
+python series_renamer.py "\\SERVER\Medien\The Big Bang Theory" --pruefen               # sortierte Serie prüfen
 ```
 
-Optionen: `--serie NAME`, `--staffel N`, `--tmdb-id ID`, `--ausfuehren`, `--auch-unsichere`, `--rueckgaengig`. Die Staffel wird aus Ordnernamen wie `Season 7`, `Staffel 7` oder `S07` erkannt.
+Optionen: `--serie NAME`, `--staffel N`, `--tmdb-id ID`, `--ausfuehren`, `--auch-unsichere`, `--rueckgaengig`, `--pruefen` (Ordner = Serienordner; mit `--staffel` nur diese Staffel, mit `--ausfuehren` werden die Vorschläge umbenannt). Die Staffel wird aus Ordnernamen wie `Season 7`, `Staffel 7` oder `S07` erkannt.
 
 ## Einstellungen
 

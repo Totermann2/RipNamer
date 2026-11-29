@@ -7,13 +7,3 @@ data/
 # Python
 __pycache__/
 *.pyc
-
-# Never publish video files or test material
-*.mkv
-*.sup
-*.sub
-*.idx
-*.srt
-debug_images/
-rename_log.csv
-umbenennen_log.csv

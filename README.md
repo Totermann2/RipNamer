@@ -1,4 +1,6 @@
-# RipNamer 🎬
+<p align="center"><img src="assets/banner.png" alt="RipNamer – auto-rename your Blu-ray & DVD rips" width="800"></p>
+
+# RipNamer
 
 **Automatically identify and rename TV episodes in MKV files, by reading their subtitles.**
 
@@ -25,7 +27,8 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Sub-folders per disc** (`Season 8/CD1`, `Season 8/CD2` …) are scanned; episodes are moved into the season folder
 - **Extras** ("play all" titles, short clips, files without subtitles) are moved to `extras/CD1`, `extras/CD2` … and named `Staffel 8 - Extras 01.mkv`, `… 02` … (pattern adjustable, numbering continues after existing extras) – nothing gets lost
 - **Review before renaming**: accuracy per file, play the file in your video player, open the episode on IMDb, correct any assignment, sort the list
-- **Undo** – every rename is logged and can be reverted
+- **Undo** – every rename is logged and can be reverted (swapped names included)
+- **Check sorted series** (*Check* tab) – reads all seasons of an already sorted series and only reports what doesn't match: "S03E04 is actually episode 6", swapped or duplicate episodes, missing episodes, episode numbers that don't exist on TMDB. Wrong names can be fixed with one click
 - **Stopwatch** – live scan time plus the duration of every step (episode list, reference subtitles, inspecting files, reading & OCR, matching, renaming) and the read time per file
 - **Browser-based UI in German and English** (starts in German, switch top right), settings page with connection tests, setup page that checks all required programs
 - **Portable** – everything (settings, cache, log) lives in the program folder. Delete the folder and it's gone completely
@@ -95,6 +98,20 @@ Enter them on the **Settings** tab and press **Test connection** – tests never
 4. **Start scan** – progress is shown live. Afterwards you see per file: detected episode, accuracy, status, new name, **▶ Play** and **IMDb ↗**. Sort the list, hide extras, or change any assignment with the drop-down.
 5. **Rename all** – episodes go into the season folder, extras into `extras/<CD folder>/` as `Staffel 8 - Extras 01.mkv` …, empty CD folders are removed. **Undo** restores everything.
 
+### Checking a sorted series (*Check* tab)
+
+1. **Series folder** – the folder of the series containing `Season 1`, `Season 2` … (network paths work). Season and episode are taken from the file names (`S03E04`, double episodes like `S01E01-E02` too). Click a season to leave it out. Extras folders are skipped.
+2. **Series** – searched from the folder name, click it once.
+3. **Start check** – reads the first minutes of subtitles of every file (same as when renaming) and compares them with all episodes of the season. Runs in the background and can be cancelled.
+
+Only files that do **not** match are listed: **wrong** (the content is clearly another episode – with a suggested correct name), **uncertain**, **duplicate**, **does not exist** (episode number not on TMDB), **not checkable** (no subtitles in the file or no reference subtitles), plus missing episodes per season. **TMDB numbers differently**: when TMDB counts a two-parter as one episode (e.g. Scrubs "My Finale" = only E18, IMDb has E18 + E19), the app still looks for reference subtitles for E19 and shows the file as a note instead of an error. **✓ It's fine** remembers a file as correct (`data/check_exceptions.json`, valid as long as the file is unchanged) so it is not reported again. **Actions by tick box**: suggested fixes and clear duplicates are pre-ticked, **✓ Done** applies everything in one go (one undo for all). **🗑 Set aside** (for duplicates) moves the file into `_aussortiert/` inside the series folder – with an `.ignore` file so Jellyfin skips it; undo works too. **Delete permanently …** then deletes everything in `_aussortiert` (with a list and a confirmation – a network share has no recycle bin). If a file is twice as long and the following episode is missing (finale as one title on the DVD), this is shown as a note instead of a missing episode. Toggles show matching files and differing episode titles as well. **Fix selected** renames the ticked files within their folder, **Undo** reverts it.
+
+### Library (*Library* tab)
+
+Enter the **library folder** that holds your series once (e.g. `\\SERVER\Media\Shows`, several are possible). You then see all series with seasons, episode count and the result of the last check. **📂 Open** opens the folder in Explorer, **🔍 Check** jumps to the *Check* tab (the TMDB series is taken over), **✎ Rename** per season to the *Rename* tab.
+
+Below it is the **list of missing episodes**: it is updated by every check (stored in `data/missing.json`). Tick what you have ripped again, add a note (e.g. "disc 3") or open the season folder.
+
 Status meanings: **reliable** · **by elimination** (no reference subtitles for that episode, but all others matched – worth a quick check) · **uncertain** (not renamed unless you choose an episode) · **→ Extras**.
 
 ### Command line
@@ -103,9 +120,10 @@ Status meanings: **reliable** · **by elimination** (no reference subtitles for 
 python series_renamer.py "\\SERVER\Media\The Big Bang Theory\Season 7"              # preview only
 python series_renamer.py "…\Season 7" --serie "The Big Bang Theory" --ausfuehren     # rename
 python series_renamer.py "…\Season 7" --rueckgaengig                                  # undo
+python series_renamer.py "\\SERVER\Media\The Big Bang Theory" --pruefen               # check a sorted series
 ```
 
-Options: `--serie NAME`, `--staffel N` (season), `--tmdb-id ID`, `--ausfuehren` (execute), `--auch-unsichere` (also rename uncertain matches), `--rueckgaengig` (undo). The season is detected from folder names like `Season 7`, `Staffel 7` or `S07`. Command-line output is in German.
+Options: `--serie NAME`, `--staffel N` (season), `--tmdb-id ID`, `--ausfuehren` (execute), `--auch-unsichere` (also rename uncertain matches), `--rueckgaengig` (undo), `--pruefen` (check a sorted series: folder = series folder; with `--staffel` only that season, with `--ausfuehren` the suggested names are applied). The season is detected from folder names like `Season 7`, `Staffel 7` or `S07`. Command-line output is in German.
 
 ## Configuration
 

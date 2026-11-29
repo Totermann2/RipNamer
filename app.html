@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>RipNamer</title>
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/assets/icon-64.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- RipNamer – Bedienoberfläche. Wird von app.py ausgeliefert. -->
 <style>
@@ -19,6 +21,8 @@
            padding: 14px 24px; border-bottom: 1px solid var(--rand); background: var(--panel); }
   header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
   header h1 .gelb { color: var(--akzent); }
+  header h1 { display: flex; align-items: center; }
+  header h1 .logo { width: 30px; height: 30px; display: block; margin-right: 10px; }
   main { max-width: 1250px; margin: 0 auto; padding: 20px 24px; }
   .schritte { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
   .karte { background: var(--panel); border: 1px solid var(--rand); border-radius: var(--radius);
@@ -137,14 +141,52 @@
   .setup-zeile .symbol { font-size: 18px; }
   code { background: #0b0d11; border: 1px solid var(--rand); border-radius: 5px; padding: 2px 6px; font-size: 12px; }
   .warnleiste { background: #3d2a16; color: #f0c48a; border: 1px solid #6b4a1f; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
-  @media (max-width: 900px) { .schritte { grid-template-columns: 1fr; } }
+  /* Reiter „Prüfen“ */
+  .bib-gruppe { margin-top: 6px; }
+  .bib-gruppe h3 { font-size: 14px; margin: 14px 0 10px; }
+  .bib-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  .bib-karte { background: var(--panel2); border: 1px solid var(--rand); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .bib-karte.unsortiert { border-color: #4a3a6b; }
+  .bib-kopf { display: flex; gap: 12px; }
+  .bib-kopf img, .bib-poster-leer { width: 64px; height: 96px; border-radius: 6px; object-fit: cover; flex: none; background: #222;
+                                    display: flex; align-items: center; justify-content: center; font-size: 26px; }
+  .bib-text { min-width: 0; flex: 1; }
+  .bib-titel { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bib-meta { font-size: 13px; margin-top: 2px; }
+  .bib-pruef { font-size: 12px; margin-top: 6px; }
+  .bib-knoepfe { flex-wrap: wrap; }
+  .bib-staffelliste { border-top: 1px solid var(--rand); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .bib-staffel { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .bib-staffel .punkt { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .bib-staffel button { padding: 2px 7px; }
+  .bib-serie td { vertical-align: top; }
+  .bib-staffeln { background: #12151b; }
+  .bib-staffeln td { padding: 4px 8px 4px 28px; font-size: 13px; border-bottom: 1px solid #1c2028; }
+  .klick { cursor: pointer; }
+  .fehlend-serie { margin-top: 14px; font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
+  tr.erledigt td { opacity: .5; text-decoration: line-through; }
+  tr.erledigt td:first-child, tr.erledigt td:last-child { text-decoration: none; }
+  .pr-raster { display: grid; grid-template-columns: 1fr 1.3fr; gap: 16px; }
+  .chip.aus { opacity: .45; text-decoration: line-through; }
+  .b-falsch { background: #43191a; color: var(--schlecht); }
+  .staffelblock { margin-top: 18px; }
+  .staffelblock h3 { margin: 0 0 6px; font-size: 15px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .staffelblock h3 .leise { font-weight: 400; font-size: 13px; }
+  .notiz { font-size: 12px; color: var(--leise); margin-top: 2px; }
+  .notiz.warn { color: var(--warn); }
+  .ist-falsch { color: var(--schlecht); font-weight: 600; }
+  .alles-gut { background: #16271b; border: 1px solid #23502f; color: var(--ok); border-radius: 8px; padding: 14px 16px; font-size: 15px; }
+  td.mitte { text-align: center; }
+  @media (max-width: 900px) { .schritte, .pr-raster { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>🎬 <span data-i18n="titel1">Rip</span><span class="gelb" data-i18n="titel2">Namer</span></h1>
+  <h1><img class="logo" src="/assets/icon-64.png" alt="" onerror="this.remove()"><span data-i18n="titel1">Rip</span><span class="gelb" data-i18n="titel2">Namer</span></h1>
   <nav class="reiter">
     <button class="aktiv" id="r-umbenennen" onclick="seite('umbenennen')" data-i18n="reiterUmbenennen">Umbenennen</button>
+    <button id="r-pruefen" onclick="seite('pruefen')" data-i18n="reiterPruefen">Prüfen</button>
+    <button id="r-bibliothek" onclick="seite('bibliothek')" data-i18n="reiterBibliothek">Bibliothek</button>
     <button id="r-einstellungen" onclick="seite('einstellungen')" data-i18n="reiterEinstellungen">Einstellungen</button>
     <button id="r-setup" onclick="seite('setup')" data-i18n="reiterSetup">Setup</button>
   </nav>
@@ -230,6 +272,89 @@
         <button class="primaer" id="umbenennen-knopf" onclick="umbenennen()"></button>
       </div>
     </div>
+  </section>
+</main>
+
+<!-- ============================== Prüfen ============================== -->
+<main id="s-pruefen" class="versteckt">
+  <div class="leise" style="margin-bottom:14px" data-i18n="pIntro"></div>
+  <div class="pr-raster">
+    <section class="karte" id="pk-ordner">
+      <h2><span class="nr">1</span> <span data-i18n="pSchrittOrdner">Serienordner</span></h2>
+      <div class="zeile">
+        <input type="text" id="p-ordner" placeholder="\\SERVER\Serien\Show" onkeydown="if(event.key==='Enter')pOrdnerLaden()">
+        <button onclick="pOrdnerLaden()">OK</button>
+        <button onclick="pOrdnerDialog()" data-i18n="durchsuchen">Durchsuchen …</button>
+      </div>
+      <div id="p-ordner-info" class="hinweis"></div>
+      <div id="p-staffeln" class="chips"></div>
+    </section>
+    <section class="karte" id="pk-serie">
+      <h2><span class="nr">2</span> <span data-i18n="schrittSerie">Serie</span></h2>
+      <div class="zeile">
+        <input type="text" id="p-suche" data-i18n-ph="suchePlatzhalter" onkeydown="if(event.key==='Enter')pSuchen()">
+        <button class="blau" onclick="pSuchen()" data-i18n="suchen">Suchen</button>
+      </div>
+      <div id="p-vorschlag" class="hinweis leise"></div>
+      <div id="p-treffer" class="treffer"></div>
+      <div id="p-serie-gewaehlt"></div>
+    </section>
+  </div>
+
+  <section class="karte" style="margin-top:16px" id="pk-pruefen">
+    <h2><span class="nr">3</span> <span data-i18n="pSchrittPruefen">Prüfen</span></h2>
+    <div class="scanleiste">
+      <button class="primaer" id="p-knopf" onclick="pStarten()" disabled data-i18n="pStarten">Prüfung starten</button>
+      <button id="p-abbrechen" class="versteckt" onclick="pAbbrechen()" data-i18n="pAbbrechen">Abbrechen</button>
+      <div class="balken"><div id="p-balken"></div></div>
+      <span id="p-text" class="leise"></span>
+      <span id="p-uhr" class="uhr">⏱ 00:00</span>
+    </div>
+    <details class="log" id="p-log-box"><summary class="leise" data-i18n="ablaufAnzeigen">Ablauf anzeigen</summary><pre id="p-log"></pre></details>
+
+    <div id="p-ergebnis" class="versteckt" style="margin-top:16px">
+      <div class="zusammenfassung" id="p-zusammenfassung"></div>
+      <div class="sortierleiste">
+        <label class="schalter"><input type="checkbox" id="p-alle" onchange="pZeichnen()"> <span data-i18n="pAuchPassende"></span></label>
+        <label class="schalter" style="margin-right:0"><input type="checkbox" id="p-titel" onchange="pZeichnen()"> <span data-i18n="pTitelZeigen"></span></label>
+      </div>
+      <div id="p-liste"></div>
+      <div id="p-aussortiert" class="hinweis versteckt" style="margin-top:14px"></div>
+      <div class="knopfleiste">
+        <span id="p-knopf-hinweis" class="leise"></span>
+        <button id="p-rueck" onclick="pRueckgaengig()" data-i18n="rueckgaengig">↶ Rückgängig</button>
+        <button class="primaer" id="p-korrigieren" onclick="pFertig()"></button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ============================== Bibliothek ============================== -->
+<main id="s-bibliothek" class="versteckt">
+  <div class="seitenkopf">
+    <div><h2 data-i18n="reiterBibliothek">Bibliothek</h2><div class="leise" data-i18n="bIntro"></div></div>
+    <div class="zeile">
+      <button onclick="bibDialog()" data-i18n="bWurzelPlus">+ Stammordner</button>
+      <button onclick="bibLaden()" data-i18n="bNeuEinlesen">↻ Neu einlesen</button>
+    </div>
+  </div>
+  <div class="zeile" style="margin-bottom:12px">
+    <input type="text" id="b-wurzel" placeholder="\\TWINTOWER\Media" onkeydown="if(event.key==='Enter')bibWurzelTippen()">
+    <button onclick="bibWurzelTippen()" data-i18n="bHinzufuegen">Hinzufügen</button>
+  </div>
+  <div id="b-wurzeln" class="chips" style="margin-bottom:14px"></div>
+
+  <section class="karte">
+    <div class="kopf"><h3 data-i18n="bSerien">Serien</h3>
+      <input type="text" id="b-filter" style="max-width:260px" data-i18n-ph="bFilter" oninput="bibZeichnen()"></div>
+    <div id="b-serien" class="leise"></div>
+  </section>
+
+  <section class="karte" style="margin-top:16px">
+    <div class="kopf"><h3><span data-i18n="bFehlend">Fehlende Folgen</span> <span id="b-fehlend-n" class="leise"></span></h3>
+      <label class="schalter" style="margin-right:0"><input type="checkbox" id="b-erledigte" onchange="fehlendZeichnen()"> <span data-i18n="bErledigteZeigen"></span></label></div>
+    <div class="leise" style="font-size:12px;margin-bottom:6px" data-i18n="bFehlendText"></div>
+    <div id="b-fehlend"></div>
   </section>
 </main>
 
@@ -336,6 +461,75 @@ const TEXTE = {
     setupText: "Diese Programme braucht RipNamer. Nach einer Installation auf „Neu prüfen“ klicken (bei winget-Installationen vorher die Oberfläche einmal neu starten).",
     neuPruefen: "↻ Neu prüfen", pruefe: "Prüfe …", optional: " · optional", download: "Download ↗", kopieren: "kopieren", kopiert: "Befehl kopiert",
     setupBefehle: "Befehle mit <code>winget</code> oder <code>pip</code> in der Eingabeaufforderung (Windows-Taste → „cmd“) einfügen und Enter drücken.",
+    // Prüfen
+    reiterPruefen: "Prüfen",
+    reiterBibliothek: "Bibliothek",
+    bIntro: "Alle Serien aus deinen Stammordnern – Ordner öffnen, prüfen oder umbenennen – und die Liste der fehlenden Folgen.",
+    bWurzelPlus: "+ Stammordner", bNeuEinlesen: "↻ Neu einlesen", bHinzufuegen: "Hinzufügen", bSerien: "Serien",
+    bFilter: "Serie suchen …", bFehlend: "Fehlende Folgen", bErledigteZeigen: "Erledigte zeigen",
+    bFehlendText: "Wird bei jeder Prüfung (Reiter „Prüfen“) automatisch aktualisiert. Hake ab, was du nachgerippt hast.",
+    bKeineWurzel: "Noch kein Stammordner – oben deinen Medienordner eintragen (z. B. …\\Media). Unterordner wie „Shows“ und „Nicht Sortiert“ werden erkannt, „Filme“ wird vorerst übersprungen.",
+    bLiest: "Lese Ordner …", bKeineSerien: "Keine Serienordner gefunden.",
+    bSpSerie: "Serie", bSpInhalt: "Staffeln / Folgen", bSpPruefung: "Letzte Prüfung",
+    bStaffelnFolgen: (s, f) => `${s} Staffeln · ${f} Folgen`, bUnsortiert: n => `${n} Dateien unsortiert`,
+    bNie: "noch nie geprüft", bPruefInfo: (d, p, f) => `${d} · ${p ? `${p} Probleme` : "alles passt"}${f ? ` · ${f} fehlen` : ""}`,
+    bAbgebrochen: " (abgebrochen)", bOeffnen: "📂 Öffnen", bPruefen: "🔍 Prüfen", bUmbenennen: "✎ Umbenennen",
+    bStaffelnZeigen: "Staffeln", bDateien: n => `${n} Dateien`, bWurzelWeg: "Stammordner aus der Liste nehmen (löscht nichts)",
+    bKeineFehlend: "Keine fehlenden Folgen – oder noch keine Serie geprüft.", bOffen: n => `(${n} offen)`,
+    bSeit: d => `seit ${d}`, bEntfernen: "Aus der Liste nehmen", bStaffelOrdner: "📂 Staffelordner",
+    bNotiz: "Notiz (z. B. DVD 3)",
+    bAnzahlSerien: n => `${n} Serien`, bVollstaendig: (v, g) => `${v} von ${g} Folgen`, bUnsortiertKurz: "unsortiert",
+    neustartNoetig: (alt, neu) => `Das Programm wurde aktualisiert (läuft noch ${alt}, Oberfläche ist ${neu}). Bitte das schwarze Fenster schließen und start.bat neu starten – sonst fehlen neue Funktionen.`,
+    pIntro: "Für Serien, die schon sortiert sind: Das Programm liest kurz die Untertitel jeder Folge und meldet nur, wo der Inhalt nicht zum Dateinamen passt (z. B. „S03E04 ist eigentlich Folge 6“).",
+    pSchrittOrdner: "Serienordner (mit Season 1, Season 2 …)", pSchrittPruefen: "Prüfen",
+    pStarten: "Prüfung starten", pNeu: "Neu prüfen", pAbbrechen: "Abbrechen", pBricht: "Breche nach der aktuellen Datei ab …",
+    pDateienGefunden: (n, s) => `${n} Folgen-Dateien in ${s} Staffeln`,
+    pStaffelKlick: "Staffeln anklicken, um sie auszulassen.",
+    pOhneNummer: n => `${n} Dateien ohne S01E01 im Namen – werden nicht geprüft (unsortiert? Dann im Reiter „Umbenennen“).`,
+    pKeine: "Keine Dateien mit S01E01 im Namen gefunden.",
+    pStaffelordner: "Das sieht nach einem Staffelordner aus – bitte den Ordner der Serie darüber wählen.",
+    pBereit: (s, n, st) => `Bereit: ${s} – ${n} Dateien in ${st} Staffeln`, pWaehlen: "Serienordner und Serie wählen.",
+    pFertig: s => `Fertig in ${s}`, pAbgebrochen: "Abgebrochen – Ergebnis bis hierher:",
+    pGeprueft: "Dateien geprüft", pPassen: "passen", pFalsch: "falsche Folge", pUnsicher: "unsicher / nicht prüfbar", pFehlen: "Folgen fehlen",
+    pTitelAbw: "Titel weicht ab",
+    pAuchPassende: "Auch passende Dateien zeigen", pTitelZeigen: "Hinweise zeigen (andere Titel, andere Zählung)",
+    sZaehlung: "TMDB zählt anders", pZaehlung: "andere Zählung bei TMDB",
+    pZaehlBestaetigt: e => `passt zu den Untertiteln für ${e} – diese Nummer kennt TMDB nicht`,
+    pZaehlNachbar: (e, tt) => `gehört bei TMDB zu ${e} · ${tt} – TMDB fasst die Teile zu einer Folge zusammen`,
+    pAussortieren: "🗑 Löschen", pAussortierenTitel: "Doppelte Datei beim Klick auf „Fertig“ löschen (mit eigener Bestätigung)",
+    pFrageAussort: d => `„${d}“ nach _aussortiert verschieben?\n\nJellyfin zeigt die Datei dann nicht mehr an. Löschen kannst du den Ordner _aussortiert später selbst. Rückgängig geht auch.`,
+    pAussortiert: "aussortiert", pAussortiertToast: "Datei nach _aussortiert verschoben.",
+    pInDoppel: (e, tt, d) => `${e}${tt ? " · " + tt : ""} steckt vermutlich in ${d} (Datei ist doppelt so lang) – dann muss nichts nachgerippt werden`,
+    pPasstSo: "✓ Passt so", pPasstSoTitel: "Diese Datei künftig nicht mehr melden (solange sie unverändert bleibt)",
+    sBestaetigt: "von dir bestätigt", pVorher: x => `gemeldet war: ${x}`, pAufheben: "aufheben", pRefsExtra: l => ` + ${l} (nicht bei TMDB)`,
+    pAllesGut: "✓ Alles passt – jede Datei enthält die Folge, die im Namen steht.",
+    pStaffelKopf: (s, ok, n) => `${s} · ${ok} von ${n} passen`,
+    pSpName: "Name sagt", pSpInhalt: "Inhalt laut Untertiteln", pSpKorr: "Aktion (angehakt = wird bei „Fertig“ gemacht)",
+    pFertigN: (k, w) => `✓ Fertig – ${[k ? `${k} umbenennen` : "", w ? `${w} löschen` : ""].filter(Boolean).join(", ")}`,
+    pFertigNichts: "Nichts angehakt",
+    pAussortiertDa: (n, g) => `🗑 Im Ordner _aussortiert liegen ${n} Dateien (${g}). Jellyfin zeigt sie nicht an.`,
+    pLoeschen: "Endgültig löschen …", pGeloescht: "gelöscht",
+    pFrageLoeschen: (n, g, l) => `Diese ${n} Dateien (${g}) ENDGÜLTIG löschen?\n\n${l}\n\nAuf dem NAS gibt es keinen Papierkorb – das lässt sich NICHT rückgängig machen.`,
+    pGeloeschtToast: (n, g) => `${n} Dateien gelöscht (${g} frei).`,
+    pFrageFertig: (k, w) => `${[k ? `${k} Dateien umbenennen` : "", w ? `${w} doppelte Dateien löschen` : ""].filter(Boolean).join("\nund ")}?` + (k ? "\n\nDas Umbenennen lässt sich mit „Rückgängig“ wieder umkehren." : ""),
+    pFrageLoeschenFertig: (n, l) => `⚠ LÖSCHEN BESTÄTIGEN\n\nDiese ${n} doppelten Dateien werden gelöscht:\n\n${l}\n\nDas lässt sich im Programm NICHT rückgängig machen. Ob du sie zurückholen kannst, hängt vom Papierkorb deines NAS ab – sonst sind die Daten endgültig weg.\n\nWirklich löschen?`,
+    pFertigToast: (k, w) => `Erledigt: ${k} umbenannt, ${w} gelöscht.`,
+    sFalsch: "falsch", sUnsicher: "unsicher", sDoppelt: "doppelt", sUnbekannt: "gibt es nicht", sNichtPruefbar: "nicht prüfbar",
+    sFehler: "Fehler", sOk: "passt", sKorrigiert: "korrigiert",
+    pIstEigentlich: (e, t) => `ist eigentlich <b>${e}</b> · ${t}`,
+    pAmEhesten: (e, t, p) => `am ehesten ${e} · ${t} (${p} %)`,
+    pNameNur: p => `Folge im Namen: nur ${p} %`, pNameWert: p => `Folge im Namen: ${p} %`,
+    pKeineUt: "Datei hat keine (lesbaren) Untertitel", pKeinVergleich: "keine Vergleichs-Untertitel für diese Folge",
+    pNichtBeiTmdb: e => `${e} gibt es laut TMDB in dieser Staffel nicht`,
+    pVertauscht: d => `vertauscht mit ${d}`, pSchonDa: d => `diese Folge gibt es schon als ${d} – doppelt?`,
+    pDoppeltMit: d => `gleiche Folgennummer auch in: ${d}`, pLang: "ungewöhnlich lang (Doppelfolge?)", pKurz: "ungewöhnlich kurz",
+    pTitelTmdb: t => `Titel laut TMDB: „${t}“`, pVorschlag: n => `→ ${n}`,
+    pFehlt: l => `Fehlt: ${l}`, pStaffelFehler: f => f,
+    pKorrigierenN: n => `Ausgewählte korrigieren (${n})`, pKorrigierenNichts: "Nichts zu korrigieren",
+    pFrageKorr: n => `${n} Dateien umbenennen?\n\nDas lässt sich mit „Rückgängig“ wieder umkehren.`,
+    pKorrigiert: n => `${n} Dateien umbenannt.`, pZurueck: n => `${n} Dateien zurückbenannt.`,
+    pDoppelteZiele: "Zwei ausgewählte Dateien würden denselben Namen bekommen.",
+    pRefs: (r, n) => `Vergleichs-Untertitel ${r}/${n}`,
   },
   en: {
     titel1: "Rip", titel2: "Namer", reiterUmbenennen: "Rename", reiterEinstellungen: "Settings", reiterSetup: "Setup", beenden: "Quit",
@@ -408,8 +602,77 @@ const TEXTE = {
     setupText: "RipNamer needs these programs. After installing, click “Check again” (after a winget install, restart the app first).",
     neuPruefen: "↻ Check again", pruefe: "Checking …", optional: " · optional", download: "Download ↗", kopieren: "copy", kopiert: "Command copied",
     setupBefehle: "Paste <code>winget</code> or <code>pip</code> commands into the command prompt (Windows key → “cmd”) and press Enter.",
+    reiterPruefen: "Check",
+    reiterBibliothek: "Library",
+    bIntro: "All series from your library folders – open, check or rename them – and the list of missing episodes.",
+    bWurzelPlus: "+ Library folder", bNeuEinlesen: "↻ Rescan", bHinzufuegen: "Add", bSerien: "Series",
+    bFilter: "Find series …", bFehlend: "Missing episodes", bErledigteZeigen: "Show done",
+    bFehlendText: "Updated automatically by every check (“Check” tab). Tick what you have ripped again.",
+    bKeineWurzel: "No library folder yet – enter the folder that holds your series above (e.g. …\\Media\\Shows). You can add several.",
+    bLiest: "Reading folders …", bKeineSerien: "No series folders found.",
+    bSpSerie: "Series", bSpInhalt: "Seasons / episodes", bSpPruefung: "Last check",
+    bStaffelnFolgen: (s, f) => `${s} seasons · ${f} episodes`, bUnsortiert: n => `${n} files unsorted`,
+    bNie: "never checked", bPruefInfo: (d, p, f) => `${d} · ${p ? `${p} problems` : "all good"}${f ? ` · ${f} missing` : ""}`,
+    bAbgebrochen: " (cancelled)", bOeffnen: "📂 Open", bPruefen: "🔍 Check", bUmbenennen: "✎ Rename",
+    bStaffelnZeigen: "Seasons", bDateien: n => `${n} files`, bWurzelWeg: "Remove library folder from the list (deletes nothing)",
+    bKeineFehlend: "No missing episodes – or no series checked yet.", bOffen: n => `(${n} open)`,
+    bSeit: d => `since ${d}`, bEntfernen: "Remove from list", bStaffelOrdner: "📂 Season folder",
+    bNotiz: "Note (e.g. disc 3)",
+    bAnzahlSerien: n => `${n} series`, bVollstaendig: (v, g) => `${v} of ${g} episodes`, bUnsortiertKurz: "unsorted",
+    neustartNoetig: (alt, neu) => `The program was updated (still running ${alt}, interface is ${neu}). Please close the black window and run start.bat again – otherwise new features are missing.`,
+    pIntro: "For series that are already sorted: the app briefly reads the subtitles of every episode and only reports where the content does not match the file name (e.g. “S03E04 is actually episode 6”).",
+    pSchrittOrdner: "Series folder (containing Season 1, Season 2 …)", pSchrittPruefen: "Check",
+    pStarten: "Start check", pNeu: "Check again", pAbbrechen: "Cancel", pBricht: "Stopping after the current file …",
+    pDateienGefunden: (n, s) => `${n} episode files in ${s} seasons`,
+    pStaffelKlick: "Click seasons to leave them out.",
+    pOhneNummer: n => `${n} files without S01E01 in the name – not checked (unsorted? Then use the “Rename” tab).`,
+    pKeine: "No files with S01E01 in the name found.",
+    pStaffelordner: "This looks like a season folder – please choose the series folder above it.",
+    pBereit: (s, n, st) => `Ready: ${s} – ${n} files in ${st} seasons`, pWaehlen: "Choose series folder and series.",
+    pFertig: s => `Done in ${s}`, pAbgebrochen: "Cancelled – results so far:",
+    pGeprueft: "files checked", pPassen: "match", pFalsch: "wrong episode", pUnsicher: "uncertain / not checkable", pFehlen: "episodes missing",
+    pTitelAbw: "title differs",
+    pAuchPassende: "Also show matching files", pTitelZeigen: "Show notes (other titles, other numbering)",
+    sZaehlung: "TMDB numbers differently", pZaehlung: "different numbering on TMDB",
+    pZaehlBestaetigt: e => `matches the subtitles for ${e} – TMDB doesn't know this number`,
+    pZaehlNachbar: (e, tt) => `belongs to ${e} · ${tt} on TMDB – TMDB merges the parts into one episode`,
+    pAussortieren: "🗑 Delete", pAussortierenTitel: "Delete this duplicate when you click “Done” (with its own confirmation)",
+    pFrageAussort: d => `Move “${d}” to _aussortiert?\n\nJellyfin will no longer show it. You can delete the _aussortiert folder yourself later. Undo works too.`,
+    pAussortiert: "set aside", pAussortiertToast: "File moved to _aussortiert.",
+    pInDoppel: (e, tt, d) => `${e}${tt ? " · " + tt : ""} is probably inside ${d} (file is twice as long)`,
+    pPasstSo: "✓ It's fine", pPasstSoTitel: "Don't report this file again (as long as it stays unchanged)",
+    sBestaetigt: "confirmed by you", pVorher: x => `was reported as: ${x}`, pAufheben: "undo", pRefsExtra: l => ` + ${l} (not on TMDB)`,
+    pAllesGut: "✓ Everything matches – every file contains the episode its name says.",
+    pStaffelKopf: (s, ok, n) => `${s} · ${ok} of ${n} match`,
+    pSpName: "Name says", pSpInhalt: "Content according to subtitles", pSpKorr: "Action (ticked = done on “Done”)",
+    pFertigN: (k, w) => `✓ Done – ${[k ? `rename ${k}` : "", w ? `delete ${w}` : ""].filter(Boolean).join(", ")}`,
+    pFertigNichts: "Nothing ticked",
+    pAussortiertDa: (n, g) => `🗑 The _aussortiert folder holds ${n} files (${g}). Jellyfin does not show them.`,
+    pLoeschen: "Delete permanently …", pGeloescht: "deleted",
+    pFrageLoeschen: (n, g, l) => `Delete these ${n} files (${g}) PERMANENTLY?\n\n${l}\n\nA network share has no recycle bin – this can NOT be undone.`,
+    pGeloeschtToast: (n, g) => `${n} files deleted (${g} freed).`,
+    pFrageFertig: (k, w) => `${[k ? `Rename ${k} files` : "", w ? `delete ${w} duplicate files` : ""].filter(Boolean).join("\nand ")}?` + (k ? "\n\nRenaming can be reverted with “Undo”." : ""),
+    pFrageLoeschenFertig: (n, l) => `⚠ CONFIRM DELETION\n\nThese ${n} duplicate files will be deleted:\n\n${l}\n\nThis can NOT be undone in the app. Whether you can get them back depends on your NAS recycle bin – otherwise the data is gone for good.\n\nReally delete?`,
+    pFertigToast: (k, w) => `Done: ${k} renamed, ${w} deleted.`,
+    sFalsch: "wrong", sUnsicher: "uncertain", sDoppelt: "duplicate", sUnbekannt: "does not exist", sNichtPruefbar: "not checkable",
+    sFehler: "error", sOk: "matches", sKorrigiert: "fixed",
+    pIstEigentlich: (e, t) => `is actually <b>${e}</b> · ${t}`,
+    pAmEhesten: (e, t, p) => `most likely ${e} · ${t} (${p} %)`,
+    pNameNur: p => `episode in name: only ${p} %`, pNameWert: p => `episode in name: ${p} %`,
+    pKeineUt: "file has no (readable) subtitles", pKeinVergleich: "no reference subtitles for this episode",
+    pNichtBeiTmdb: e => `${e} does not exist in this season according to TMDB`,
+    pVertauscht: d => `swapped with ${d}`, pSchonDa: d => `this episode already exists as ${d} – duplicate?`,
+    pDoppeltMit: d => `same episode number also in: ${d}`, pLang: "unusually long (double episode?)", pKurz: "unusually short",
+    pTitelTmdb: t => `title according to TMDB: “${t}”`, pVorschlag: n => `→ ${n}`,
+    pFehlt: l => `Missing: ${l}`, pStaffelFehler: f => f,
+    pKorrigierenN: n => `Fix selected (${n})`, pKorrigierenNichts: "Nothing to fix",
+    pFrageKorr: n => `Rename ${n} files?\n\nThis can be reverted with “Undo”.`,
+    pKorrigiert: n => `${n} files renamed.`, pZurueck: n => `${n} files renamed back.`,
+    pDoppelteZiele: "Two selected files would get the same name.",
+    pRefs: (r, n) => `reference subtitles ${r}/${n}`,
   },
 };
+const VERSION = "1.8";   // muss zu VERSION in series_renamer.py passen
 let SPRACHE = "de";
 try { SPRACHE = localStorage.getItem("sprache") || "de"; } catch (e) {}   // Standard: Deutsch
 function t(schluessel, ...args) {
@@ -437,6 +700,7 @@ function spracheSetzen(sp) {
   if (!$("s-einstellungen").classList.contains("versteckt")) einstellungenLaden();
   if (!$("s-setup").classList.contains("versteckt")) setupLaden();
   if (!S.poll && !S.ergebnisse.length) pruefeBereit();
+  pSpracheNeu();
   kontingent();
 }
 
@@ -479,12 +743,17 @@ function toast(text, fehler = false) {
   el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", fehler ? 9000 : 4500);
 }
 function seite(name) {
-  ["umbenennen", "einstellungen", "setup"].forEach(n => {
+  ["umbenennen", "pruefen", "bibliothek", "einstellungen", "setup"].forEach(n => {
     $("s-" + n).classList.toggle("versteckt", n !== name);
     $("r-" + n).classList.toggle("aktiv", n === name);
   });
   if (name === "einstellungen") einstellungenLaden();
   if (name === "setup") setupLaden();
+  if (name === "bibliothek") { bibLaden(); fehlendLaden(); }
+  if (name === "pruefen" && !PR.geladen) {    // beim ersten Öffnen den zuletzt geprüften Ordner einlesen
+    PR.geladen = true;
+    if ($("p-ordner").value.trim() && !PR.ordner) pOrdnerLaden();
+  }
 }
 
 // =====================================================================================
@@ -972,6 +1241,492 @@ async function setupLaden() {
 }
 
 // =====================================================================================
+//  Prüfen: schon sortierte Serien kontrollieren
+// =====================================================================================
+const PR = { weg: {}, ordner: null, info: null, aus: new Set(), serie: null, treffer: [], poll: null, bericht: null,
+             wahl: {}, uhrStart: null, laufzeit: 0, geladen: false, abbruch: false };
+const vglName = s => String(s || "").toLowerCase().replace(/[^a-z0-9äöüß]+/g, "");
+const epListe = l => (l || []).map(ep2).join("+");
+
+async function pOrdnerLaden(pfad) {
+  pfad = pfad || $("p-ordner").value.trim(); if (!pfad) return;
+  try { pOrdnerZeigen(await api("/api/pruef_ordner?pfad=" + encodeURIComponent(pfad))); }
+  catch (e) { toast(e.message, true); }
+}
+async function pOrdnerDialog() {
+  toast(t("dialogOffen"));
+  try { const o = await api("/api/pruef_ordner_dialog", {}); if (!o.abgebrochen) pOrdnerZeigen(o); }
+  catch (e) { toast(e.message, true); }
+}
+function pOrdnerZeigen(o, nurZeichnen) {
+  const neu = o.ok && o.pfad !== PR.ordner;
+  PR.info = o;
+  const el = $("p-ordner-info");
+  if (!o.ok) { el.className = "hinweis fehler"; el.textContent = o.fehler; PR.ordner = null; $("p-staffeln").innerHTML = "";
+               $("pk-ordner").classList.remove("fertig"); pBereit(); return; }
+  PR.ordner = o.pfad; $("p-ordner").value = o.pfad;
+  if (neu && !nurZeichnen) { PR.aus = new Set(); pErgebnisWeg(); }
+  el.className = "hinweis";
+  el.innerHTML = (o.anzahl
+      ? `<span class="gross">${o.anzahl}</span> <span class="leise">${t("pDateienGefunden", o.anzahl, o.staffeln.length)}</span>`
+      : `<span style="color:var(--warn)">${t(o.hinweis === "staffelordner" ? "pStaffelordner" : "pKeine")}</span>`)
+    + (o.ohne_anzahl ? `<div class="unter leise" title="${esc(o.ohne_nummer.slice(0, 40).join("\n"))}">${t("pOhneNummer", o.ohne_anzahl)}</div>` : "")
+    + (o.staffeln.length > 1 ? `<div class="unter leise">${t("pStaffelKlick")}</div>` : "");
+  pStaffelChips();
+  $("pk-ordner").classList.toggle("fertig", o.anzahl > 0);
+  if (neu && !nurZeichnen && o.serie_vorschlag && (!PR.serie || vglName(PR.serie.name) !== vglName(o.serie_vorschlag))) {
+    PR.serie = null; $("p-serie-gewaehlt").innerHTML = ""; $("pk-serie").classList.remove("fertig");
+    $("p-suche").value = o.serie_vorschlag;
+    if (o.letzte_serie) pSerieWaehlen(o.letzte_serie);   // dieser Ordner wurde schon einmal mit dieser Serie geprüft
+    else if (PR.letzte && vglName(PR.letzte.name) === vglName(o.serie_vorschlag)) pLetzteSerie();   // zuletzt geprüfte Serie
+    else { $("p-vorschlag").textContent = t("vorschlagOrdner"); pSuchen(); }
+  }
+  pBereit();
+}
+function pStaffelChips() {
+  const o = PR.info; if (!o || !o.ok) return;
+  $("p-staffeln").innerHTML = o.staffeln.map(x => `<span class="chip ${PR.aus.has(x.nr) ? "aus" : "aktiv"}" onclick="pStaffelUmschalten(${x.nr})">
+      ${x.nr === 0 ? t("specials") : t("staffelN", x.nr)} <small>· ${x.anzahl}</small></span>`).join("");
+}
+function pStaffelUmschalten(nr) { PR.aus.has(nr) ? PR.aus.delete(nr) : PR.aus.add(nr); pStaffelChips(); pBereit(); }
+const pAuswahl = () => (PR.info && PR.info.ok ? PR.info.staffeln : []).filter(x => !PR.aus.has(x.nr));
+
+async function pSuchen() {
+  const q = $("p-suche").value.trim(); if (!q) return;
+  $("p-treffer").innerHTML = `<span class="leise">${t("sucht")}</span>`;
+  try {
+    PR.treffer = await api("/api/suche?q=" + encodeURIComponent(q));
+    $("p-treffer").innerHTML = !PR.treffer.length ? `<span class="leise">${t("nichtsGefunden")}</span>` : PR.treffer.map((x, i) => `
+      <div class="t" onclick="pSerieWaehlen(${i})" title="${esc(x.inhalt)}">
+        ${x.bild ? `<img src="${x.bild}" loading="lazy" alt="">` : `<div class="poster-leer">${t("keinBild")}</div>`}
+        <div><b>${esc(x.name)}</b><br><span class="leise">${esc(x.jahr)}</span></div>
+      </div>`).join("");
+  } catch (e) { $("p-treffer").innerHTML = ""; toast(e.message, true); }
+}
+function pSerieWaehlen(i) {
+  const x = typeof i === "number" ? PR.treffer[i] : i;
+  if (PR.serie && PR.serie.id !== x.id) pErgebnisWeg();
+  PR.serie = x; $("p-treffer").innerHTML = ""; $("p-vorschlag").textContent = "";
+  pSerieZeigen(); pBereit();
+}
+function pSerieZeigen() {
+  const x = PR.serie; if (!x) return;
+  $("p-serie-gewaehlt").innerHTML = `<div class="gewaehlt">${x.bild ? `<img src="${x.bild}" alt="">` : ""}
+    <div><div class="titel">${esc(x.name)} ${x.jahr ? `<span class="leise">(${esc(x.jahr)})</span>` : ""}</div>
+      <div class="leise" style="margin:6px 0">TMDB ${x.id}</div>
+      <button class="klein" onclick="$('p-suche').focus()">${t("andereSerie")}</button></div></div>`;
+  $("pk-serie").classList.add("fertig");
+}
+function pBereit() {
+  const st = pAuswahl(), n = st.reduce((a, x) => a + x.anzahl, 0);
+  const ok = PR.ordner && PR.serie && n > 0;
+  $("p-knopf").disabled = !ok || !!PR.poll;
+  if (PR.poll) return;
+  if (PR.bericht) return;
+  $("p-text").textContent = ok ? t("pBereit", PR.serie.name, n, st.length) : t("pWaehlen");
+}
+function pErgebnisWeg() {
+  PR.bericht = null; PR.wahl = {}; PR.weg = {}; $("p-ergebnis").classList.add("versteckt"); $("p-balken").style.width = "0";
+  $("p-log").textContent = ""; PR.laufzeit = 0; pUhr(); $("p-knopf").textContent = t("pStarten");
+}
+
+async function pStarten() {
+  const staffeln = pAuswahl().map(x => x.nr);
+  try {
+    await api("/api/pruefen", { id: PR.serie.id, name: PR.serie.name, ordner: PR.ordner, staffeln });
+    PR.bericht = null; PR.abbruch = false; $("p-ergebnis").classList.add("versteckt"); $("p-log-box").open = false;
+    $("p-balken").style.width = "0"; PR.uhrStart = Date.now() / 1000; PR.laufzeit = 0;
+    $("p-knopf").disabled = true; $("p-abbrechen").classList.remove("versteckt"); $("p-abbrechen").disabled = false;
+    PR.poll = setInterval(pStatus, 700);
+  } catch (e) { toast(e.message, true); }
+}
+async function pAbbrechen() {
+  try { await api("/api/pruef_abbrechen", {}); PR.abbruch = true; $("p-abbrechen").disabled = true; $("p-text").textContent = t("pBricht"); }
+  catch (e) { toast(e.message, true); }
+}
+function pUhr() {
+  const sek = Math.round(PR.poll && PR.uhrStart ? Date.now() / 1000 - PR.uhrStart : PR.laufzeit || 0);
+  $("p-uhr").textContent = `⏱ ${zwei(Math.floor(sek / 60))}:${zwei(sek % 60)}`;
+  $("p-uhr").classList.toggle("laeuft", !!PR.poll);
+}
+setInterval(() => { if (PR.poll) pUhr(); }, 250);
+
+async function pStatus() {
+  let s; try { s = await api("/api/pruef_status"); } catch (e) { return; }
+  if (s.laufzeit != null) { PR.laufzeit = s.laufzeit; PR.uhrStart = Date.now() / 1000 - s.laufzeit; }
+  $("p-balken").style.width = (s.fertig ? 100 : Math.max(3, (s.n ? s.i / s.n : 0) * 100)) + "%";
+  if (!PR.abbruch || !s.laeuft)
+    $("p-text").textContent = s.fehler ? `${t("fehler")}: ${s.fehler}` : s.fertig ? t("pFertig", sekText(s.laufzeit || 0))
+      : `${s.schritt || ""} ${s.n ? `(${s.i}/${s.n}) ${s.datei}` : ""}`;
+  $("p-log").textContent = (s.zeilen || []).join("\n"); $("p-log").scrollTop = 1e9;
+  if (s.laeuft) return;
+  clearInterval(PR.poll); PR.poll = null; pUhr(); kontingent();
+  $("p-abbrechen").classList.add("versteckt");
+  if (s.fehler) { $("p-log-box").open = true; toast(s.fehler, true); }
+  if (s.fertig) PR.dauer = s.laufzeit || 0;
+  if (s.fertig && s.bericht) { $("p-knopf").textContent = t("pNeu"); pBerichtZeigen(s.bericht, true); }
+  pBereit();
+}
+function pBerichtZeigen(b, wahlNeu) {
+  PR.bericht = b;
+  if (wahlNeu) {   // vorab angehakt: Korrekturvorschläge und eindeutige Duplikate (Inhalt liegt schon richtig benannt vor)
+    PR.wahl = {}; PR.weg = {};
+    pZeilen().forEach(e => {
+      if (e.korrigiert || e.aussortiert || e.ausnahme) return;
+      if (e.vorschlag) PR.wahl[e.datei] = true;
+      else if (e.inhalt_schon_da && e.status === "falsch") PR.weg[e.datei] = true;
+    });
+  }
+  $("p-ergebnis").classList.remove("versteckt");
+  pZeichnen();
+}
+const pZeilen = () => (PR.bericht ? PR.bericht.staffeln.flatMap(st => st.dateien) : []);
+
+function pInhaltHtml(e) {
+  const pr = v => Math.round(v * 100);
+  const balken = (v, farbe) => `<div class="genau"><div class="mini"><div style="width:${pr(v)}%;background:${farbe}"></div></div><b style="color:${farbe}">${pr(v)} %</b></div>`;
+  const amEhesten = e.ist ? `<div class="notiz">${t("pAmEhesten", ep2(e.ist), esc(e.ist_titel || ""), pr(e.score_ist))}</div>` : "";
+  switch (e.korrigiert ? "korrigiert" : e.status) {
+    case "korrigiert": return `<span style="color:var(--ok)">✓ ${ep2(e.ist)} · ${esc(e.ist_titel || "")}</span>`;
+    case "ok": return e.ausnahme ? `<span class="leise">${t("pVorher", t({ falsch: "sFalsch", unsicher: "sUnsicher", doppelt: "sDoppelt",
+        unbekannt: "sUnbekannt", nicht_pruefbar: "sNichtPruefbar", fehler: "sFehler", zaehlung: "sZaehlung" }[e.status_vorher] || "sFehler"))}</span>`
+      : balken(e.score_name, "var(--ok)");
+    case "zaehlung": return e.zaehlung === "bestaetigt"
+      ? balken(e.score_name, "var(--ok)") + `<div class="notiz">${t("pZaehlBestaetigt", epListe(e.name_folgen))}</div>`
+      : `<span class="leise">${t("pZaehlNachbar", ep2(e.ist), esc(e.ist_titel || ""))}</span>`;
+    case "falsch": return `<div class="ist-falsch">${t("pIstEigentlich", ep2(e.ist), esc(e.ist_titel || ""))}</div>`
+      + balken(e.score_ist, "var(--schlecht)") + `<div class="notiz">${t("pNameNur", pr(e.score_name))}</div>`;
+    case "unsicher": return balken(e.score_name, "var(--warn)") + amEhesten;
+    case "doppelt": return balken(e.score_name, "var(--warn)");
+    case "unbekannt": return `<span class="leise">${t("pNichtBeiTmdb", epListe(e.nicht_bei_tmdb))}</span>` + amEhesten;
+    case "nicht_pruefbar": return `<span class="leise">${t(e.keine_untertitel ? "pKeineUt" : "pKeinVergleich")}</span>`;
+    default: return `<span class="leise">${esc(e.hinweis)}</span>`;
+  }
+}
+function pNotizen(e) {
+  const n = [];
+  if (e.korrigiert) return "";
+  if (e.vertauscht_mit) n.push(t("pVertauscht", esc(e.vertauscht_mit.split("/").pop())));
+  if (e.inhalt_schon_da) n.push(t("pSchonDa", esc(e.inhalt_schon_da.split("/").pop())));
+  if (e.doppelt_mit && e.doppelt_mit.length) n.push(t("pDoppeltMit", esc(e.doppelt_mit.map(d => d.split("/").pop()).join(", "))));
+  if (e.laenge) n.push(t(e.laenge === "lang" ? "pLang" : "pKurz"));
+  if (e.titel_abweichung && $("p-titel").checked) n.push(t("pTitelTmdb", esc(e.name_titel.join(" / "))));
+  return n.length ? `<div class="notiz warn">${n.join(" · ")}</div>` : "";
+}
+function pBadge(e) {
+  if (e.geloescht) return `<span class="badge b-aus">${t("pGeloescht")}</span>`;
+  if (e.aussortiert) return `<span class="badge b-aus">${t("pAussortiert")}</span>`;
+  if (e.korrigiert) return `<span class="badge b-OK">${t("sKorrigiert")}</span>`;
+  if (e.ausnahme) return `<span class="badge b-OK">${t("sBestaetigt")}</span>`;
+  if (e.status === "zaehlung") return `<span class="badge b-manuell">${t("sZaehlung")}</span>`;
+  const art = { falsch: ["b-falsch", "sFalsch"], unsicher: ["b-unsicher", "sUnsicher"], doppelt: ["b-unsicher", "sDoppelt"],
+                unbekannt: ["b-unsicher", "sUnbekannt"], nicht_pruefbar: ["b-aus", "sNichtPruefbar"], fehler: ["b-falsch", "sFehler"],
+                ok: ["b-OK", "sOk"] }[e.status] || ["b-aus", "sFehler"];
+  if (e.status === "ok" && e.titel_abweichung && $("p-titel").checked) return `<span class="badge b-manuell">${t("pTitelAbw")}</span>`;
+  return `<span class="badge ${art[0]}">${t(art[1])}</span>`;
+}
+function pZeichnen() {
+  const b = PR.bericht; if (!b) return;
+  const alle = $("p-alle").checked, titel = $("p-titel").checked;
+  const zeilen = pZeilen();
+  const passt = e => e.status === "ok" || e.status === "zaehlung" || e.korrigiert;
+  const nOk = zeilen.filter(passt).length;
+  const nZaehl = zeilen.filter(e => e.status === "zaehlung").length;
+  const nFalsch = zeilen.filter(e => e.status === "falsch" && !e.korrigiert).length;
+  const nRest = zeilen.length - nOk - nFalsch;
+  const nFehlt = b.staffeln.reduce((a, st) => a + st.fehlend.length, 0);
+  const nTitel = zeilen.filter(e => e.titel_abweichung).length;
+  $("p-zusammenfassung").innerHTML = `
+    <div><div class="w">${zeilen.length}</div><div class="leise">${t("pGeprueft")}</div></div>
+    <div><div class="w" style="color:var(--ok)">${nOk}</div><div class="leise">${t("pPassen")}</div></div>
+    <div><div class="w" style="color:${nFalsch ? "var(--schlecht)" : "var(--ok)"}">${nFalsch}</div><div class="leise">${t("pFalsch")}</div></div>
+    <div><div class="w" style="color:${nRest ? "var(--warn)" : "var(--ok)"}">${nRest}</div><div class="leise">${t("pUnsicher")}</div></div>
+    <div><div class="w" style="color:${nFehlt ? "var(--warn)" : "var(--ok)"}">${nFehlt}</div><div class="leise">${t("pFehlen")}</div></div>
+    ${nZaehl ? `<div><div class="w leise">${nZaehl}</div><div class="leise">${t("pZaehlung")}</div></div>` : ""}
+    ${nTitel ? `<div><div class="w leise">${nTitel}</div><div class="leise">${t("pTitelAbw")}</div></div>` : ""}`;
+  const imdb = st => PR.bericht.serie && PR.bericht.serie.imdb ? PR.bericht.serie.imdb + `episodes/?season=${st}` : null;
+  let html = b.abgebrochen ? `<div class="hinweis warn">${t("pAbgebrochen")}</div>` : "";
+  if (!nFalsch && !nRest && !nFehlt && !b.staffeln.some(st => st.fehler)) html += `<div class="alles-gut">${t("pAllesGut")}</div>`;
+  b.staffeln.forEach(st => {
+    const sichtbar = st.dateien.filter(e => alle || (!passt(e)) || e.korrigiert
+                                         || (titel && (e.titel_abweichung || e.status === "zaehlung")));
+    if (!sichtbar.length && !st.fehlend.length && !st.fehler) return;
+    const ok = st.dateien.filter(passt).length;
+    const name = st.staffel === 0 ? t("specials") : t("staffelN", st.staffel);
+    html += `<div class="staffelblock"><h3>${esc(t("pStaffelKopf", name, ok, st.dateien.length))}
+        <span class="leise">${t("pRefs", st.referenzen, st.folgen)}${(st.extra_referenzen || []).length ? t("pRefsExtra", epListe(st.extra_referenzen)) : ""}</span>
+        ${imdb(st.staffel) ? `<a class="imdb" href="${imdb(st.staffel)}" target="_blank">IMDb ↗</a>` : ""}</h3>`
+      + (st.fehler ? `<div class="hinweis fehler">${esc(st.fehler)}</div>` : "")
+      + (st.in_doppel || []).map(([f, tt, d]) => `<div class="hinweis leise">ℹ ${t("pInDoppel", ep2(f), esc(tt || ""), esc(d.split("/").pop()))}</div>`).join("")
+      + (st.fehlend.length ? `<div class="hinweis warn">${t("pFehlt", st.fehlend.map(([f, tt]) => `${ep2(f)}${tt ? " · " + esc(tt) : ""}`).join(", "))}</div>` : "");
+    if (sichtbar.length) html += `<table><thead><tr><th>${t("spDatei")}</th><th>${t("pSpName")}</th><th>${t("pSpInhalt")}</th>
+        <th>${t("spStatus")}</th><th>${t("pSpKorr")}</th><th></th></tr></thead><tbody>` + sichtbar.map(e => {
+      const i = zeilen.indexOf(e);
+      const darfWeg = (e.inhalt_schon_da || e.status === "doppelt") && !e.aussortiert && !e.korrigiert && !e.ausnahme;
+      const korr = darfWeg && !e.vorschlag
+        ? `<label class="schalter" title="${t("pAussortierenTitel")}"><input type="checkbox" ${PR.weg[e.datei] ? "checked" : ""} onchange="PR.weg[pZeilen()[${i}].datei]=this.checked;pKnoepfe()">
+             <span style="font-size:12px">${t("pAussortieren")}</span></label>`
+        : e.vorschlag && !e.korrigiert
+        ? `<label class="schalter" title="${esc(e.vorschlag)}"><input type="checkbox" ${PR.wahl[e.datei] ? "checked" : ""} onchange="PR.wahl[pZeilen()[${i}].datei]=this.checked;pKnoepfe()">
+             <span style="font-size:12px">${t("pVorschlag", esc(e.vorschlag.split("/").pop()))}</span></label>` : "";
+      return `<tr>
+        <td class="datei">${esc(e.datei.split("/").pop())}<br><span class="leise">${esc(e.datei.split("/").slice(0, -1).join("/"))}
+          ${e.dauer ? " · " + Math.round(e.dauer) + " min" : ""} ${esc(quelleText(e.quelle))}${e.zeit >= 0.05 ? ` · ⏱ ${sekText(e.zeit)}` : ""}</span>${pNotizen(e)}</td>
+        <td>${epListe(e.name_folgen)}<div class="notiz">${esc((e.name_titel || []).filter(Boolean).join(" / "))}</div></td>
+        <td>${pInhaltHtml(e)}</td><td>${pBadge(e)}</td><td>${korr}</td>
+        <td><div class="aktionen">${e.geloescht ? "" : `<button class="klein" title="${t("abspielenTitel")}" onclick="pAbspielen(${i})">${t("abspielen")}</button>`}
+          ${e.aussortiert ? "" : e.ausnahme ? `<button class="klein" onclick="pAusnahme(${i}, false)">${t("pAufheben")}</button>`
+            : !passt(e) ? `<button class="klein" title="${t("pPasstSoTitel")}" onclick="pAusnahme(${i}, true)">${t("pPasstSo")}</button>` : ""}</div></td></tr>`;
+    }).join("") + `</tbody></table>`;
+    html += `</div>`;
+  });
+  $("p-liste").innerHTML = html;
+  pKnoepfe();
+  pAussortiertLaden();
+}
+const groesseText = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", SPRACHE === "de" ? "," : ".") + " GB" : Math.round(b / 1e6) + " MB";
+async function pAussortiertLaden() {
+  let d; try { d = await api("/api/pruef_aussortiert"); } catch (e) { return; }
+  pAussortiertZeigen(d);
+}
+function pAussortiertZeigen(d) {
+  PR.aussortiert = d;
+  const el = $("p-aussortiert");
+  el.classList.toggle("versteckt", !d.dateien.length);
+  el.innerHTML = d.dateien.length ? `${t("pAussortiertDa", d.dateien.length, groesseText(d.bytes))}
+    <button class="klein" style="margin-left:10px;border-color:var(--schlecht);color:var(--schlecht)" onclick="pLoeschen()">${t("pLoeschen")}</button>` : "";
+}
+async function pLoeschen() {
+  const d = PR.aussortiert; if (!d || !d.dateien.length) return;
+  const liste = d.dateien.slice(0, 25).map(x => "• " + x.datei.replace(/^_aussortiert\//, "")).join("\n") + (d.dateien.length > 25 ? `\n… (+${d.dateien.length - 25})` : "");
+  if (!confirm(t("pFrageLoeschen", d.dateien.length, groesseText(d.bytes), liste))) return;
+  try {
+    const r = await api("/api/pruef_aussortiert_loeschen", { dateien: d.dateien.map(x => x.datei) });
+    toast(t("pGeloeschtToast", r.anzahl, groesseText(r.bytes)));
+    pBerichtZeigen(r.bericht);
+  } catch (e) { toast(e.message, true); }
+}
+const pAuswahlKorr = () => pZeilen().filter(e => e.vorschlag && !e.korrigiert && !e.aussortiert && PR.wahl[e.datei]);
+const pAuswahlWeg = () => pZeilen().filter(e => !e.vorschlag && !e.korrigiert && !e.aussortiert && !e.ausnahme && PR.weg[e.datei]);
+function pKnoepfe() {
+  const ausgewaehlt = pAuswahlKorr(), weg = pAuswahlWeg();
+  const ziele = ausgewaehlt.map(e => e.vorschlag.toLowerCase());
+  const doppelt = new Set(ziele).size !== ziele.length;
+  $("p-korrigieren").disabled = (!ausgewaehlt.length && !weg.length) || doppelt;
+  $("p-korrigieren").textContent = ausgewaehlt.length || weg.length ? t("pFertigN", ausgewaehlt.length, weg.length) : t("pFertigNichts");
+  $("p-knopf-hinweis").textContent = doppelt ? t("pDoppelteZiele") : "";
+  $("p-rueck").disabled = !(PR.bericht && PR.bericht.log_vorhanden);
+}
+async function pAussortieren(i) {
+  const e = pZeilen()[i];
+  if (!confirm(t("pFrageAussort", e.datei.split("/").pop()))) return;
+  try { const r = await api("/api/pruef_aussortieren", { dateien: [e.datei] }); toast(t("pAussortiertToast")); pBerichtZeigen(r.bericht); }
+  catch (x) { toast(x.message, true); }
+}
+async function pAusnahme(i, an) {
+  try { const r = await api("/api/pruef_ausnahme", { datei: pZeilen()[i].datei, an }); pBerichtZeigen(r.bericht); }
+  catch (e) { toast(e.message, true); }
+}
+async function pAbspielen(i) {
+  try { await api("/api/pruef_abspielen", { datei: pZeilen()[i].datei }); } catch (e) { toast(e.message, true); }
+}
+async function pFertig() {
+  const korrigieren = pAuswahlKorr().map(e => e.datei), aussortieren = pAuswahlWeg().map(e => e.datei);
+  if (!korrigieren.length && !aussortieren.length) return;
+  if (!confirm(t("pFrageFertig", korrigieren.length, aussortieren.length))) return;
+  if (aussortieren.length) {   // eigenes Pop-up nur fürs Löschen
+    const liste = aussortieren.slice(0, 25).map(d => "• " + d).join("\n") + (aussortieren.length > 25 ? `\n… (+${aussortieren.length - 25})` : "");
+    if (!confirm(t("pFrageLoeschenFertig", aussortieren.length, liste))) return;
+  }
+  try {
+    const r = await api("/api/pruef_ausfuehren", { korrigieren, aussortieren });
+    let geloescht = 0, bericht = r.bericht;
+    if (aussortieren.length) {   // erst nach _aussortiert verschoben, jetzt genau diese Dateien löschen
+      const ziele = aussortieren.map(d => "_aussortiert/" + d);
+      const l = await api("/api/pruef_aussortiert_loeschen", { dateien: ziele });
+      geloescht = l.anzahl; bericht = l.bericht;
+    }
+    toast(t("pFertigToast", r.korrigiert, geloescht)); pBerichtZeigen(bericht);
+  } catch (e) { toast(e.message, true); }
+}
+async function pKorrigieren() {
+  const dateien = pZeilen().filter(e => e.vorschlag && !e.korrigiert && PR.wahl[e.datei]).map(e => e.datei);
+  if (!dateien.length || !confirm(t("pFrageKorr", dateien.length))) return;
+  try { const r = await api("/api/pruef_korrigieren", { dateien }); toast(t("pKorrigiert", r.anzahl)); pBerichtZeigen(r.bericht); }
+  catch (e) { toast(e.message, true); }
+}
+async function pRueckgaengig() {
+  if (!confirm(t("frageRueck"))) return;
+  try { const r = await api("/api/pruef_rueckgaengig", {}); toast(t("pZurueck", r.anzahl)); pBerichtZeigen(r.bericht, true); }
+  catch (e) { toast(e.message, true); }
+}
+function pSpracheNeu() {
+  if (PR.info) pOrdnerZeigen(PR.info, true);
+  if (PR.serie) pSerieZeigen();
+  if (PR.bericht) pZeichnen(); else pBereit();
+  if (BIB.daten) bibZeichnen();
+  if (BIB.fehlend) fehlendZeichnen();
+  $("p-knopf").textContent = t(PR.bericht ? "pNeu" : "pStarten");
+  if (PR.bericht && !PR.poll && PR.dauer != null) $("p-text").textContent = t("pFertig", sekText(PR.dauer));
+}
+
+// =====================================================================================
+//  Bibliothek: Serienliste und fehlende Folgen
+// =====================================================================================
+const BIB = { daten: null, offen: new Set(), fehlend: [], tmdb: {} };
+const datumKurz = d => { if (!d) return ""; const [j, m, t2] = d.slice(0, 10).split("-"); return SPRACHE === "de" ? `${t2}.${m}.${j}` : d.slice(0, 10); };
+
+async function bibLaden() {
+  if (!BIB.daten) $("b-serien").innerHTML = `<span class="leise">${t("bLiest")}</span>`;
+  try { BIB.daten = await api("/api/bibliothek"); } catch (e) { toast(e.message, true); return; }
+  bibZeichnen();
+}
+async function bibWurzel(pfad, entfernen) {
+  try { await api("/api/bibliothek_wurzel", { pfad, entfernen }); $("b-wurzel").value = ""; bibLaden(); }
+  catch (e) { toast(e.message, true); }
+}
+function bibWurzelTippen() { const p = $("b-wurzel").value.trim(); if (p) bibWurzel(p, false); }
+async function bibDialog() {
+  toast(t("dialogOffen"));
+  try { const r = await api("/api/bibliothek_dialog", {}); if (!r.abgebrochen) bibLaden(); } catch (e) { toast(e.message, true); }
+}
+function bibZeichnen() {
+  const d = BIB.daten; if (!d) return;
+  $("b-wurzeln").innerHTML = d.wurzeln.map(w => `<span class="chip">📁 ${esc(w)}
+      <a href="#" title="${t("bWurzelWeg")}" onclick="bibWurzel(${esc(JSON.stringify(w))}, true);return false" style="margin-left:6px">✕</a></span>`).join("");
+  if (!d.wurzeln.length) { $("b-serien").innerHTML = `<span class="leise">${t("bKeineWurzel")}</span>`; return; }
+  const f = vglName($("b-filter").value);
+  const info = s => BIB.tmdb[s.pfad] || {};
+  const serien = d.serien.filter(s => !f || vglName(s.name).includes(f) || vglName(info(s).name).includes(f)
+                                         || vglName(s.pruefung && s.pruefung.serie).includes(f));
+  BIB.liste = serien;
+  if (!serien.length) { $("b-serien").innerHTML = `<span class="leise">${t("bKeineSerien")}</span>`; return; }
+  const gruppen = [];
+  serien.forEach((s, i) => { let g = gruppen.find(x => x.name === s.gruppe); if (!g) gruppen.push(g = { name: s.gruppe, liste: [] }); g.liste.push(i); });
+  // Gruppen mit sortierten Serien zuerst, reine Unsortiert-Ordner (z. B. „Nicht Sortiert“) ans Ende
+  const nurUnsortiert = g => g.liste.every(i => serien[i].staffeln.every(x => x.unsortiert));
+  gruppen.sort((a, b) => nurUnsortiert(a) - nurUnsortiert(b));
+  $("b-serien").innerHTML = gruppen.map(g => `<div class="bib-gruppe"><h3>📁 ${esc(g.name)} <span class="leise">· ${t("bAnzahlSerien", g.liste.length)}</span></h3>
+      <div class="bib-raster">${g.liste.map(bibKarte).join("")}</div></div>`).join("");
+  bibTmdbNachladen();
+}
+function bibKarte(i) {
+  const s = BIB.liste[i], ti = BIB.tmdb[s.pfad] || {}, p = s.pruefung, offen = BIB.offen.has(s.pfad);
+  const sortiert = s.staffeln.filter(x => !x.unsortiert), unsortiert = s.staffeln.filter(x => x.unsortiert);
+  const soll = nr => ti.staffeln ? ti.staffeln[String(nr)] : null;
+  const vorhanden = sortiert.filter(x => x.nr !== 0).reduce((a, x) => a + x.folgen, 0);
+  const gesamt = ti.staffeln ? Object.entries(ti.staffeln).filter(([nr]) => nr !== "0").reduce((a, [, n]) => a + n, 0) : null;
+  const quote = gesamt && sortiert.length ? Math.min(1, vorhanden / gesamt) : null;
+  const farbe = quote == null ? "var(--leise)" : quote >= 1 ? "var(--ok)" : quote >= .9 ? "var(--warn)" : "var(--schlecht)";
+  const pruef = !p ? `<span class="leise">${t("bNie")}</span>`
+    : `<span style="color:${p.probleme ? "var(--warn)" : "var(--ok)"}">${p.probleme ? "⚠" : "✓"} ${t("bPruefInfo", datumKurz(p.datum), p.probleme, p.fehlend)}${p.abgebrochen ? t("bAbgebrochen") : ""}</span>`;
+  const chip = x => {
+    const n = soll(x.nr), ok = x.unsortiert ? null : n ? x.folgen >= n : null;
+    const c = x.unsortiert ? "#c297ff" : ok == null ? "var(--leise)" : ok ? "var(--ok)" : "var(--warn)";
+    const name = x.nr == null ? esc(x.name || "?") : x.nr === 0 ? t("specials") : t("staffelN", x.nr);
+    const zahl = x.unsortiert ? t("bDateien", x.anzahl) : n ? `${x.folgen}/${n}` : t("bDateien", x.anzahl);
+    return `<div class="bib-staffel"><span class="punkt" style="background:${c}"></span><span>${name}</span>
+        <span class="leise" style="margin-left:auto">${zahl}${x.unsortiert ? " · " + t("bUnsortiertKurz") : ""}</span>
+        <button class="klein" title="${t("bOeffnen")}" onclick="oeffnen(${esc(JSON.stringify(x.ordner))})">📂</button>
+        <button class="klein" title="${t("bUmbenennen")}" onclick="umbenennenFuerOrdner(${i}, ${esc(JSON.stringify(x.ordner))})">✎</button></div>`;
+  };
+  return `<div class="bib-karte${unsortiert.length && !sortiert.length ? " unsortiert" : ""}">
+    <div class="bib-kopf">
+      ${ti.bild ? `<img src="${ti.bild}" alt="" loading="lazy">` : `<div class="bib-poster-leer">🎬</div>`}
+      <div class="bib-text">
+        <div class="bib-titel" title="${esc(s.pfad)}">${esc(ti.name || s.name)} ${ti.jahr ? `<span class="leise">(${esc(ti.jahr)})</span>` : ""}</div>
+        ${ti.name && vglName(ti.name) !== vglName(s.name) ? `<div class="notiz">📁 ${esc(s.name)}</div>` : ""}
+        <div class="bib-meta">${sortiert.length ? t("bStaffelnFolgen", sortiert.length, vorhanden) : ""}
+          ${s.ohne_nummer ? `<span style="color:#c297ff">${sortiert.length ? " · " : ""}${t("bUnsortiert", s.ohne_nummer)}</span>` : ""}</div>
+        ${quote != null ? `<div class="genau" style="margin-top:4px"><div class="mini" style="width:120px"><div style="width:${Math.round(quote * 100)}%;background:${farbe}"></div></div>
+          <span style="color:${farbe};font-size:12px">${t("bVollstaendig", vorhanden, gesamt)}</span></div>` : ""}
+        <div class="bib-pruef">${sortiert.length ? pruef : ""}</div>
+        ${s.fehler ? `<div class="notiz warn">${esc(s.fehler)}</div>` : ""}
+      </div>
+    </div>
+    <div class="aktionen bib-knoepfe">
+      <button class="klein" onclick="bibAufklappen(${i})">${offen ? "▾" : "▸"} ${t("bStaffelnZeigen")}</button>
+      <button class="klein" onclick="oeffnen(BIB.liste[${i}].pfad)">${t("bOeffnen")}</button>
+      ${sortiert.length ? `<button class="klein" onclick="pruefenFuer(BIB.liste[${i}])">${t("bPruefen")}</button>` : ""}
+    </div>
+    ${offen ? `<div class="bib-staffelliste">${s.staffeln.map(chip).join("")}</div>` : ""}
+  </div>`;
+}
+let bibLaedt = false;
+async function bibTmdbNachladen() {      // Cover und Folgenzahlen von TMDB nach und nach holen (wird gespeichert)
+  if (bibLaedt || !BIB.daten) return;
+  bibLaedt = true;
+  try {
+    for (const s of BIB.daten.serien) {
+      if (BIB.tmdb[s.pfad] || s.fehler) continue;
+      try { BIB.tmdb[s.pfad] = await api(`/api/bibliothek_tmdb?pfad=${encodeURIComponent(s.pfad)}&name=${encodeURIComponent(s.name)}`); }
+      catch (e) { BIB.tmdb[s.pfad] = {}; }
+      clearTimeout(BIB.zeichnenT); BIB.zeichnenT = setTimeout(bibZeichnen, 250);
+    }
+  } finally { bibLaedt = false; }
+}
+function bibAufklappen(i) { const p = BIB.liste[i].pfad; BIB.offen.has(p) ? BIB.offen.delete(p) : BIB.offen.add(p); bibZeichnen(); }
+function umbenennenFuerOrdner(i, ordner) {
+  const s = BIB.liste[i], id = (s.pruefung && s.pruefung.tmdb_id) || (BIB.tmdb[s.pfad] || {}).id;
+  seite("umbenennen"); $("ordner").value = ordner; ordnerLaden(ordner);
+  if (id && (!S.serie || S.serie.id !== id)) serieWaehlen(id);
+  window.scrollTo(0, 0);
+}
+async function oeffnen(pfad) { try { await api("/api/oeffnen", { pfad }); } catch (e) { toast(e.message, true); } }
+
+function pruefenFuer(s) {             // Serie im Reiter „Prüfen“ öffnen, Serie aus der letzten Prüfung übernehmen
+  seite("pruefen"); PR.geladen = true;
+  const ti = BIB.tmdb[s.pfad] || {};
+  if (s.pruefung && s.pruefung.tmdb_id) PR.letzte = { id: s.pruefung.tmdb_id, name: s.pruefung.serie };
+  else if (ti.id) PR.letzte = { id: ti.id, name: ti.name, bild: ti.bild, jahr: ti.jahr };
+  PR.ordner = null; $("p-ordner").value = s.pfad; pOrdnerLaden(s.pfad);
+  window.scrollTo(0, 0);
+}
+function umbenennenFuer(s, j) {       // Staffelordner im Reiter „Umbenennen“ öffnen
+  seite("umbenennen");
+  const st = s.staffeln[j]; $("ordner").value = st.ordner; ordnerLaden(st.ordner);
+  if (s.pruefung && s.pruefung.tmdb_id && (!S.serie || S.serie.id !== s.pruefung.tmdb_id)) serieWaehlen(s.pruefung.tmdb_id);
+  window.scrollTo(0, 0);
+}
+
+async function fehlendLaden() {
+  try { BIB.fehlend = await api("/api/fehlend"); } catch (e) { return; }
+  fehlendZeichnen();
+}
+function fehlendZeichnen() {
+  const alle = BIB.fehlend || [], zeigen = $("b-erledigte").checked;
+  const offen = alle.filter(x => !x.erledigt).length;
+  $("b-fehlend-n").textContent = alle.length ? t("bOffen", offen) : "";
+  const liste = alle.filter(x => zeigen || !x.erledigt);
+  if (!liste.length) { $("b-fehlend").innerHTML = `<span class="leise">${t("bKeineFehlend")}</span>`; return; }
+  BIB.fliste = liste;
+  let html = "", serie = null;
+  liste.forEach((x, i) => {
+    if (x.ordner !== serie) {
+      if (serie !== null) html += `</tbody></table>`;
+      serie = x.ordner;
+      html += `<div class="fehlend-serie">${esc(x.serie)}
+          <button class="klein" onclick="pruefenFuer({pfad: BIB.fliste[${i}].pfad, pruefung: {tmdb_id: BIB.fliste[${i}].tmdb_id, serie: BIB.fliste[${i}].serie}})">${t("bPruefen")}</button></div>
+        <table><tbody>`;
+    }
+    html += `<tr class="${x.erledigt ? "erledigt" : ""}">
+      <td style="width:34px"><input type="checkbox" ${x.erledigt ? "checked" : ""} onchange="fehlendAendern(${i}, {erledigt: this.checked})"></td>
+      <td style="width:80px"><b>${st2(x.staffel)}${ep2(x.folge)}</b></td>
+      <td>${esc(x.titel || "")}<div class="notiz">${t("bSeit", datumKurz(x.seit))}</div></td>
+      <td style="width:200px"><input type="text" value="${esc(x.notiz || "")}" placeholder="${t("bNotiz")}" style="padding:4px 8px;font-size:12px"
+           onchange="fehlendAendern(${i}, {notiz: this.value})"></td>
+      <td style="width:200px"><div class="aktionen" style="justify-content:flex-end">
+        <button class="klein" onclick="oeffnen(BIB.fliste[${i}].staffel_ordner)">${t("bStaffelOrdner")}</button>
+        <button class="klein" title="${t("bEntfernen")}" onclick="fehlendAendern(${i}, {entfernen: true})">✕</button></div></td></tr>`;
+  });
+  $("b-fehlend").innerHTML = html + `</tbody></table>`;
+}
+async function fehlendAendern(i, was) {
+  try { BIB.fehlend = await api("/api/fehlend_aendern", { id: BIB.fliste[i].id, ...was }); fehlendZeichnen(); }
+  catch (e) { toast(e.message, true); }
+}
+
+// =====================================================================================
 //  Beenden und Start
 // =====================================================================================
 async function beenden() {
@@ -984,14 +1739,24 @@ async function beenden() {
   kontingent(); setInterval(kontingent, 15000);
   try {
     const st = await api("/api/start");
+    if (st.version !== VERSION) {   // Oberfläche neu, Programm im schwarzen Fenster noch alt
+      const w = document.createElement("div"); w.className = "warnleiste"; w.style.margin = "14px 24px 0";
+      w.textContent = t("neustartNoetig", st.version || "?", VERSION);
+      document.body.insertBefore(w, document.querySelector("main"));
+    }
     $("tmdb-warnung").classList.toggle("versteckt", !st.tmdb_fehlt);
     if (st.tmdb_fehlt || (st.nicht_entschluesselbar || []).length) seite("einstellungen");
     if (st.letzter_ordner) { $("ordner").value = st.letzter_ordner; ordnerLaden(st.letzter_ordner); }
+    if (st.letzter_pruef_ordner) $("p-ordner").value = st.letzter_pruef_ordner;
+    if (st.letzte_pruef_serie) $("p-vorschlag").innerHTML =
+      `${t("zuletzt")} <a href="#" onclick="pLetzteSerie();return false">${esc(st.letzte_pruef_serie.name)}</a>`;
+    PR.letzte = st.letzte_pruef_serie;
     if (st.letzte_serie) $("vorschlag").innerHTML =
       `${t("zuletzt")} <a href="#" onclick="serieWaehlen(${st.letzte_serie.id});return false">${esc(st.letzte_serie.name)}</a>`;
   } catch (e) {}
   $("suche").focus();
 })();
+function pLetzteSerie() { if (PR.letzte) pSerieWaehlen({ id: PR.letzte.id, name: PR.letzte.name }); }
 function aktualisierenKnopf() { $("umbenennen-knopf").textContent = t("alleUmbenennen"); }
 </script>
 </body>

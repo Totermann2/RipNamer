@@ -49,7 +49,7 @@ try:
 except ImportError:
     sys.exit("Fehlt: Pillow  ->  pip install requests pillow")
 
-VERSION = "1.0"
+VERSION = "1.8"
 SKRIPT_ORDNER = Path(__file__).resolve().parent
 CONFIG_DATEI = SKRIPT_ORDNER / "config.ini"
 DATEN_ORDNER = SKRIPT_ORDNER / "data"           # alles, was das Programm selbst anlegt
@@ -313,6 +313,26 @@ def episode_aus_dateiname(name):
     if m:
         return int(m.group(1)), int(m.group(2))
     return None
+
+
+def folgen_aus_dateiname(name):
+    """Wie episode_aus_dateiname, erkennt aber auch Doppelfolgen (S01E01E02, S01E01-E02, S01E01-02).
+    Gibt (staffel, [folgen], text_nach_der_nummer) zurück oder None."""
+    m = re.search(r"[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})", name)
+    if not m:
+        m = re.search(r"\b(\d{1,2})x(\d{2})\b", name)
+        return (int(m.group(1)), [int(m.group(2))], name[m.end():]) if m else None
+    staffel, folgen, ende = int(m.group(1)), [int(m.group(2))], m.end()
+    while True:  # weitere Folgen direkt dahinter – nur fortlaufende Nummern (sonst z. B. „-720p“)
+        w = re.match(r"(?:[ ._]?-[ ._]?|[ ._]?)[Ee](\d{1,3})|-(\d{1,3})(?!\d)(?![pPiI])", name[ende:])
+        if not w:
+            break
+        nr = int(w.group(1) or w.group(2))
+        if not folgen[-1] < nr <= folgen[-1] + 3:
+            break
+        folgen.append(nr)
+        ende += w.end()
+    return staffel, folgen, name[ende:]
 
 
 # --------------------------------------------------------------------------- #
@@ -965,6 +985,7 @@ class Tmdb:
     def staffel(self, tmdb_id, staffel):
         d = self._get(f"/tv/{tmdb_id}/season/{staffel}")
         self.laufzeit = laufzeit_aus_tmdb(d.get("episodes", []))
+        self.ausstrahlung = {e["episode_number"]: e.get("air_date") for e in d.get("episodes", [])}
         return {e["episode_number"]: e.get("name") or f"Episode {e['episode_number']}"
                 for e in d.get("episodes", [])}
 
@@ -1252,22 +1273,46 @@ def undo_log(ordner):
 
 
 def rueckgaengig(ordner):
+    ordner = Path(ordner)
     log_datei = undo_log(ordner)
     if not log_datei:
         sys.exit(f"Kein Protokoll gefunden: {Path(ordner) / LOG_NAME}")
     with open(log_datei, newline="", encoding="utf-8") as f:
         zeilen = list(csv.DictReader(f, delimiter=";"))
-    geleert = []
-    for z in reversed(zeilen):
-        neu, alt = ordner / z["neu"], ordner / z["alt"]
-        if neu.exists() and not alt.exists():
-            alt.parent.mkdir(parents=True, exist_ok=True)
-            neu.rename(alt)
-            geleert.append(neu.parent)
-            info(f"  {z['neu']}  ->  {z['alt']}")
+    # Zeilen eines Durchgangs haben dieselbe Zeit. Durchgänge rückwärts abarbeiten, innerhalb eines
+    # Durchgangs über Zwischennamen – so klappen auch getauschte Namen (E04 <-> E06).
+    durchgaenge = []
+    for z in zeilen:
+        if durchgaenge and durchgaenge[-1][0]["zeit"] == z["zeit"]:
+            durchgaenge[-1].append(z)
         else:
-            info(f"  übersprungen: {z['neu']} (fehlt oder '{z['alt']}' existiert schon)")
+            durchgaenge.append([z])
+    geleert = []
+    for gruppe in reversed(durchgaenge):
+        wandern = {z["neu"] for z in gruppe if (ordner / z["neu"]).exists()}
+        plan = []
+        for z in gruppe:
+            if z["neu"] not in wandern:
+                info(f"  übersprungen: {z['neu']} (fehlt)")
+            elif (ordner / z["alt"]).exists() and z["alt"] not in wandern:
+                info(f"  übersprungen: {z['neu']} ('{z['alt']}' existiert schon)")
+            else:
+                plan.append((ordner / z["neu"], ordner / z["alt"]))
+        zwischen = []
+        for i, (neu, alt) in enumerate(plan):
+            tmp = neu.with_name(f"{TMP_PREFIX}u{i}_{neu.name}")
+            neu.rename(tmp)
+            zwischen.append((neu, tmp, alt))
+        for neu, tmp, alt in zwischen:
+            alt.parent.mkdir(parents=True, exist_ok=True)
+            tmp.rename(alt)
+            geleert.append(neu.parent)
+            info(f"  {relativ(ordner, neu)}  ->  {relativ(ordner, alt)}")
     leere_ordner_entfernen(ordner, geleert)
+    ignore = ordner / AUSSORTIERT_ORDNER / ".ignore"   # _aussortiert enthält nur noch .ignore -> weg damit
+    if ignore.exists() and [p.name for p in ignore.parent.iterdir()] == [".ignore"]:
+        ignore.unlink()
+        ignore.parent.rmdir()
     log_datei.rename(log_datei.with_suffix(f".rueckgaengig_{int(time.time())}.csv"))
     info("Fertig, alte Namen wiederhergestellt.")
 
@@ -1600,6 +1645,613 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
     return ergebnisse
 
 
+# --------------------------------------------------------------------------- #
+#  Prüfen: schon sortierte Serien kontrollieren (meldet nur, was nicht passt)
+# --------------------------------------------------------------------------- #
+
+# Unterordner, die Jellyfin/Plex als Extras ansehen – werden beim Prüfen übersprungen
+AUSSORTIERT_ORDNER = "_aussortiert"   # doppelte Dateien landen hier (mit .ignore, damit Jellyfin sie nicht zeigt)
+EXTRA_ORDNER_NAMEN = {AUSSORTIERT_ORDNER, "extras", "behind the scenes", "deleted scenes", "featurettes", "interviews", "scenes",
+                      "shorts", "trailers", "other", "clips", "samples", "backdrops", "theme-music"}
+# Reihenfolge der Prüf-Ergebnisse (wichtigstes zuerst)
+PRUEF_RANG = {"falsch": 0, "doppelt": 1, "unsicher": 2, "unbekannt": 3, "nicht_pruefbar": 4, "fehler": 5,
+              "zaehlung": 8, "ok": 9}
+AUSNAHMEN_DATEI = DATEN_ORDNER / "check_exceptions.json"   # mit „Passt so“ bestätigte Dateien
+
+
+def _ausnahmen_schluessel(ordner):
+    return os.path.normcase(os.path.abspath(str(ordner)))
+
+
+def _ausnahmen_alle():
+    try:
+        return json.loads(AUSNAHMEN_DATEI.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def ausnahmen_lesen(ordner):
+    """{relativer Pfad: Dateigröße} der bestätigten Dateien dieses Serienordners."""
+    return _ausnahmen_alle().get(_ausnahmen_schluessel(ordner), {})
+
+
+def ausnahme_gilt(ausnahmen, rel, datei):
+    try:
+        return rel in ausnahmen and ausnahmen[rel] == Path(datei).stat().st_size
+    except OSError:
+        return False
+
+
+def ausnahme_setzen(ordner, rel, datei, an=True):
+    """„Passt so“: diese Datei künftig nicht mehr melden (gilt nur, solange die Datei gleich groß bleibt)."""
+    alle = _ausnahmen_alle()
+    eintraege = alle.setdefault(_ausnahmen_schluessel(ordner), {})
+    if an:
+        eintraege[rel] = Path(datei).stat().st_size
+    else:
+        eintraege.pop(rel, None)
+    if not eintraege:
+        alle.pop(_ausnahmen_schluessel(ordner), None)
+    DATEN_ORDNER.mkdir(parents=True, exist_ok=True)
+    AUSNAHMEN_DATEI.write_text(json.dumps(alle, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def serie_dateien(ordner, tiefe=3):
+    """Alle MKVs eines Serienordners (Season 1/, Season 2/ … auch mit Unterordnern), nach Staffel gruppiert.
+    Staffel und Folge kommen aus dem Dateinamen (S01E02). Extras-Ordner werden übersprungen.
+    Gibt ({staffel: [(datei, [folgen])]}, [dateien_ohne_folgennummer]) zurück."""
+    ordner = Path(ordner)
+    staffeln, ohne = {}, []
+    for wurzel, unterordner, dateien in os.walk(ordner):
+        rel = Path(wurzel).relative_to(ordner)
+        if len(rel.parts) >= tiefe:
+            unterordner[:] = []
+        unterordner[:] = [u for u in unterordner
+                          if u.lower() not in EXTRA_ORDNER_NAMEN and not u.startswith(".")]
+        for name in dateien:
+            if not name.lower().endswith(".mkv") or name.startswith((TMP_PREFIX, "__umbenennen_")):
+                continue
+            d = Path(wurzel) / name
+            f = folgen_aus_dateiname(name)
+            if f:
+                staffeln.setdefault(f[0], []).append((d, f[1]))
+            else:
+                ohne.append(d)
+    for s in staffeln:
+        staffeln[s].sort(key=lambda x: (x[1][0], natuerlich(relativ(ordner, x[0]))))
+    ohne.sort(key=lambda d: natuerlich(relativ(ordner, d)))
+    return staffeln, ohne
+
+
+def _vergleichstext(text):
+    return re.sub(r"[^a-z0-9äöüß]+", "", text.lower())
+
+
+def titel_passt(dateiname, titel):
+    """Steht der TMDB-Titel (bzw. bei Doppelfolgen alle Titel) im Dateinamen? Satzzeichen egal."""
+    f = folgen_aus_dateiname(dateiname)
+    rest = _vergleichstext(f[2] if f else dateiname)
+    return bool(rest) and all(_vergleichstext(t) in rest for t in titel)
+
+
+def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortschritt=None, abbrechen=None):
+    """Prüft eine schon sortierte Serie: Passt der Inhalt jeder Datei (Untertitel) zur Folge im Dateinamen?
+    staffeln: Liste der zu prüfenden Staffeln (None = alle gefundenen).
+    Gibt einen Bericht zurück: {serie, staffeln: [{staffel, folgen, referenzen, fehler, fehlend, titel,
+    dateien: [{datei, staffel, name_folgen, status, ist, score_name, score_ist, abstand, top, …}]}],
+    ohne_nummer: [dateien], abgebrochen}
+    status: ok · falsch (ist eine andere Folge) · unsicher · doppelt · unbekannt (Folge gibt es bei TMDB nicht)
+            · nicht_pruefbar (keine Untertitel / kein Vergleich) · fehler"""
+    min_score = cfg.getfloat("allgemein", "min_score", fallback=0.15)
+    min_abstand = cfg.getfloat("allgemein", "min_abstand", fallback=0.05)
+    schnell_score = cfg.getfloat("allgemein", "schnell_min_score", fallback=0.50)
+    schnell_abstand = cfg.getfloat("allgemein", "schnell_min_abstand", fallback=0.25)
+    abbrechen = abbrechen or (lambda: False)
+    ordner = Path(ordner)
+
+    gruppen, ohne = serie_dateien(ordner)
+    auswahl = [s for s in sorted(gruppen, key=lambda s: (s == 0, s)) if staffeln is None or s in set(staffeln)]
+    gesamt, erledigt = sum(len(gruppen[s]) for s in auswahl), 0
+    bericht = {"serie": serienname, "staffeln": [], "ohne_nummer": ohne, "abgebrochen": False}
+    info(f"Prüfe {serienname}: {len(auswahl)} Staffeln, {gesamt} Dateien"
+         + (f" ({len(ohne)} Dateien ohne Folgennummer im Namen)" if ohne else ""))
+    if not auswahl:
+        return bericht
+    leser = MkvLeser(cfg)
+    heute = time.strftime("%Y-%m-%d")
+    ausnahmen = ausnahmen_lesen(ordner)
+
+    for s in auswahl:
+        if abbrechen():
+            bericht["abgebrochen"] = True
+            break
+        st = {"staffel": s, "folgen": 0, "referenzen": 0, "fehler": None, "fehlend": [], "titel": {},
+              "dateien": []}
+        bericht["staffeln"].append(st)
+        info(f"\n=== Staffel {s}: {len(gruppen[s])} Dateien ===")
+        log(f"=== Prüfen Staffel {s}")
+        try:
+            episoden = tmdb.staffel(tmdb_id, s)
+        except Exception as e:
+            nicht_da = isinstance(e, requests.HTTPError) and e.response is not None and e.response.status_code == 404
+            st["fehler"] = (f"Staffel {s} gibt es bei TMDB nicht" if nicht_da else f"TMDB-Fehler: {e}")
+            info(f"  {st['fehler']}")
+            for d, folgen in gruppen[s]:
+                st["dateien"].append(_pruef_eintrag(d, s, folgen, status="unbekannt" if nicht_da else "fehler",
+                                                    hinweis=st["fehler"]))
+            erledigt += len(gruppen[s])
+            continue
+        laufzeit = getattr(tmdb, "laufzeit", None)
+        ausstrahlung = getattr(tmdb, "ausstrahlung", {}) or {}
+        st.update(folgen=len(episoden), titel=episoden)
+        # Folgennummern aus den Dateinamen, die TMDB nicht kennt (z. B. Scrubs S08E19: TMDB führt „My Finale“
+        # als eine Folge E18, IMDb/TVDB als E18 + E19) – dafür trotzdem Vergleichs-Untertitel suchen
+        letzte = max(episoden, default=0)
+        extra = sorted({f for _, fl in gruppen[s] for f in fl if f not in episoden and 0 < f <= letzte + 3})
+        such_folgen = {**episoden, **{f: f"Episode {f}" for f in extra}}
+        referenzen, _ = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, s, such_folgen)
+        st["referenzen"] = sum(1 for f in referenzen if f in episoden)
+        st["extra_referenzen"] = sorted(f for f in referenzen if f not in episoden)
+        abgleich = Abgleich(referenzen) if referenzen else None
+
+        def ist_eindeutig(text):
+            sc = abgleich.bewerte(text)
+            werte = sorted(sc.values(), reverse=True) + [0, 0]
+            ok = werte[0] >= schnell_score and werte[0] - werte[1] >= schnell_abstand
+            return ok, f"({werte[0]:.0%}, Abstand {werte[0] - werte[1]:.0%})"
+
+        for d, folgen in gruppen[s]:
+            if abbrechen():
+                bericht["abgebrochen"] = True
+                break
+            if fortschritt:
+                fortschritt(erledigt, gesamt, relativ(ordner, d))
+            erledigt += 1
+            e = _pruef_eintrag(d, s, folgen)
+            st["dateien"].append(e)
+            e["nicht_bei_tmdb"] = [f for f in folgen if f not in episoden]
+            if not e["nicht_bei_tmdb"]:
+                e["titel_abweichung"] = not titel_passt(d.name[:-len(d.suffix)], [episoden[f] for f in folgen])
+            info(f"[{erledigt}/{gesamt}] {relativ(ordner, d)} ...")
+            log(f"--- {relativ(ordner, d)}  (Name: {', '.join(f'E{f:02d}' for f in folgen)})")
+            t0 = time.time()
+            try:
+                meta = leser.untersuchen(d)
+                e["dauer"] = leser.dauer_minuten(meta)
+                if laufzeit and e["dauer"]:
+                    if e["dauer"] > 1.7 * laufzeit * len(folgen):
+                        e["laenge"] = "lang"
+                    elif e["dauer"] < 0.4 * laufzeit:
+                        e["laenge"] = "kurz"
+                if not abgleich:
+                    e.update(status="nicht_pruefbar", ohne_vergleich=True)
+                    continue
+                text, e["quelle"] = leser.text_lesen(d, meta, ist_eindeutig)
+            except Exception as ex:
+                if "gar keine Untertitel" in str(ex) or "keine lesbare Untertitelspur" in str(ex):
+                    e.update(status="nicht_pruefbar", keine_untertitel=True, hinweis=str(ex))
+                else:
+                    e.update(status="fehler", hinweis=str(ex))
+                    log(traceback.format_exc())
+                info(f"      {ex}")
+                continue
+            finally:
+                e["zeit"] = round(time.time() - t0, 2)
+
+            sc = abgleich.bewerte(text)
+            top = sorted(sc.items(), key=lambda x: -x[1])
+            best, best_wert = top[0]
+            zweit_wert = top[1][1] if len(top) > 1 else 0
+            name_wert = max(sc.get(f, 0) for f in folgen)
+            andere = max([v for ep, v in sc.items() if ep not in folgen] or [0])
+            e.update(top=top[:3], ist=best, score_ist=best_wert, score_name=name_wert)
+            log("  Top 3: " + ", ".join(f"E{ep:02d}={v:.1%}" for ep, v in top[:3]))
+            # Inhalt passt eindeutig zu einer anderen Folge (Abstand zur zweitbesten – das ist mindestens
+            # die Folge aus dem Namen)
+            klar_andere = best not in folgen and best_wert >= min_score and best_wert - zweit_wert >= min_abstand
+            if len(e["nicht_bei_tmdb"]) == len(folgen):
+                # Folge gibt es bei TMDB nicht. Häufigster Grund: TMDB zählt anders (Doppelfolge als eine Folge)
+                if best in folgen and name_wert >= min_score and name_wert - andere >= min_abstand:
+                    e.update(status="zaehlung", zaehlung="bestaetigt", abstand=name_wert - andere)
+                elif best in episoden and best == min(folgen) - 1:
+                    e.update(status="zaehlung", zaehlung="nachbar")   # gehört bei TMDB zur Folge davor
+                else:
+                    e["status"] = "falsch" if klar_andere else "unbekannt"
+            elif not any(f in referenzen for f in folgen):
+                e["ohne_vergleich"] = True     # für die Folge im Namen gibt es keinen Vergleichs-Untertitel
+                e["status"] = "falsch" if klar_andere else "nicht_pruefbar"
+            elif best in folgen:
+                ok = name_wert >= min_score and name_wert - andere >= min_abstand
+                e.update(status="ok" if ok else "unsicher", abstand=name_wert - andere)
+            else:
+                e["status"] = "falsch" if klar_andere else "unsicher"
+            if e["status"] == "falsch":
+                e["abstand"] = best_wert - zweit_wert
+            info(f"      {e['status']}: Name E{folgen[0]:02d} ({name_wert:.0%}), "
+                 f"Inhalt am ehesten E{best:02d} ({best_wert:.0%})")
+
+        _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen)
+
+    if fortschritt:
+        fortschritt(erledigt, gesamt, "")
+    log("=== Prüf-Ergebnis ===")
+    for st in bericht["staffeln"]:
+        for e in st["dateien"]:
+            if e["status"] != "ok":
+                log(f"  S{st['staffel']:02d} {relativ(ordner, e['datei'])}: {e['status']} "
+                    f"ist={e['ist']} {e['score_ist']:.0%} name={e['score_name']:.0%} {e['hinweis'][:80]}")
+        if st["fehlend"]:
+            log(f"  S{st['staffel']:02d} fehlt: {', '.join(f'E{x:02d}' for x in st['fehlend'])}")
+    return bericht
+
+
+def _pruef_eintrag(datei, staffel, folgen, status=None, hinweis=""):
+    return {"datei": Path(datei), "staffel": staffel, "name_folgen": list(folgen), "status": status,
+            "ist": None, "score_name": 0.0, "score_ist": 0.0, "abstand": 0.0, "top": [], "quelle": "",
+            "hinweis": hinweis, "dauer": 0.0, "zeit": 0.0, "laenge": None, "titel_abweichung": False,
+            "nicht_bei_tmdb": [], "ohne_vergleich": False, "keine_untertitel": False, "zaehlung": None,
+            "ausnahme": False, "status_vorher": None,
+            "doppelt_mit": [], "vertauscht_mit": None, "inhalt_schon_da": None, "vorschlag": None}
+
+
+def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen=None):
+    """Vergleicht die Dateien einer Staffel untereinander: doppelte Namen, vertauschte Folgen,
+    fehlende Folgen und Korrektur-Vorschläge (neuer Name im selben Ordner)."""
+    dateien, s = st["dateien"], st["staffel"]
+    rel = lambda e: relativ(ordner, e["datei"])
+    # von dir mit „Passt so“ bestätigte Dateien gelten als passend (solange die Datei unverändert ist)
+    for e in dateien:
+        if e["status"] not in ("ok", None) and ausnahme_gilt(ausnahmen or {}, rel(e), e["datei"]):
+            e.update(ausnahme=True, status_vorher=e["status"], status="ok", vorschlag=None)
+    # gleiche Folgennummer in mehreren Dateinamen
+    nach_name = {}
+    for e in dateien:
+        for f in e["name_folgen"]:
+            nach_name.setdefault(f, []).append(e)
+    for f, gruppe in nach_name.items():
+        if len(gruppe) > 1:
+            for e in gruppe:
+                e["doppelt_mit"] = sorted({rel(x) for x in gruppe if x is not e} | set(e["doppelt_mit"]))
+            passende = [e for e in gruppe if e["status"] == "ok"]
+            if len(passende) > 1:  # derselbe Inhalt mehrmals
+                for e in passende:
+                    e["status"] = "doppelt"
+    # vertauscht: A heißt E04, ist E06 – und B heißt E06, ist E04
+    falsche = [e for e in dateien if e["status"] == "falsch"]
+    for a in falsche:
+        for b in falsche:
+            if a is not b and a["ist"] in b["name_folgen"] and b["ist"] in a["name_folgen"]:
+                a["vertauscht_mit"] = rel(b)
+    # Inhalt liegt schon richtig benannt vor -> wohl doppelt, kein Vorschlag
+    richtig = {f: e for e in dateien if e["status"] in ("ok", "doppelt") for f in e["name_folgen"]}
+    for e in falsche:
+        if e["ist"] in richtig:
+            e["inhalt_schon_da"] = rel(richtig[e["ist"]])
+    # Korrektur-Vorschläge: neuer Name im selben Ordner
+    vorhaben = {}
+    for e in falsche:
+        if e["inhalt_schon_da"] or e["ist"] not in episoden:
+            continue
+        ziel = e["datei"].with_name(neuer_name(serienname, s, e["ist"], episoden[e["ist"]], e["datei"].suffix))
+        vorhaben[e["datei"]] = ziel
+    wandern = set(vorhaben)
+    ziele = [z.resolve() for z in vorhaben.values()]
+    for d, ziel in vorhaben.items():
+        doppelt_ziel = ziele.count(ziel.resolve()) > 1
+        belegt = ziel.exists() and ziel.resolve() != d.resolve() and ziel.resolve() not in {w.resolve() for w in wandern}
+        e = next(x for x in falsche if x["datei"] == d)
+        if not doppelt_ziel and not belegt:
+            e["vorschlag"] = relativ(ordner, ziel)
+    # fehlende Folgen (nur schon ausgestrahlte)
+    vorhanden = set()
+    for e in dateien:
+        vorhanden |= {e["ist"]} if e["status"] == "falsch" else set(e["name_folgen"])
+    st["fehlend"] = [f for f in sorted(episoden) if f not in vorhanden
+                     and (not ausstrahlung.get(f) or ausstrahlung[f] <= heute)]
+    # Doppelfolge in einer Datei? (z. B. Finale als 42-min-Titel auf der DVD, TMDB zählt zwei Folgen)
+    st["in_doppel"] = {}
+    for e in dateien:
+        if e["status"] == "ok" and e["laenge"] == "lang" and len(e["name_folgen"]) == 1:
+            naechste = e["name_folgen"][0] + 1
+            if naechste in st["fehlend"]:
+                st["fehlend"].remove(naechste)
+                st["in_doppel"][naechste] = rel(e)
+    dateien.sort(key=lambda e: (PRUEF_RANG.get(e["status"], 8), e["name_folgen"][0], rel(e)))
+
+
+def aussortieren(ordner, dateien):
+    """Verschiebt Dateien (z. B. doppelte) nach <Serienordner>/_aussortiert/<gleicher Unterpfad>.
+    Wird wie eine Umbenennung protokolliert (Rückgängig geht). Eine .ignore-Datei sorgt dafür, dass
+    Jellyfin den Ordner nicht einliest. Löschen musst du den Ordner später selbst."""
+    ordner = Path(ordner)
+    plan = [(Path(d), f"{AUSSORTIERT_ORDNER}/{relativ(ordner, d)}") for d in dateien]
+    erledigt = umbenennen_ausfuehren(ordner, plan)
+    ignore_anlegen(ordner)
+    return erledigt
+
+
+def aussortierte_dateien(ordner):
+    """[(relativer Pfad, Bytes)] aller Dateien in <Serienordner>/_aussortiert (ohne .ignore)."""
+    basis = Path(ordner) / AUSSORTIERT_ORDNER
+    if not basis.is_dir():
+        return []
+    return sorted(((relativ(ordner, p), p.stat().st_size) for p in basis.rglob("*")
+                   if p.is_file() and p.name != ".ignore"), key=lambda x: natuerlich(x[0]))
+
+
+def aussortierte_loeschen(ordner, dateien):
+    """Löscht die genannten Dateien ENDGÜLTIG – nur solche, die wirklich in <Serienordner>/_aussortiert liegen.
+    Danach werden leere Ordner und, wenn nichts mehr drin ist, _aussortiert selbst entfernt.
+    Gibt (Anzahl, Bytes) zurück."""
+    ordner = Path(ordner)
+    basis = (ordner / AUSSORTIERT_ORDNER).resolve()
+    anzahl = groesse = 0
+    leer = []
+    for rel in dateien:
+        p = (ordner / rel)
+        if basis not in p.resolve().parents or not p.is_file() or p.name == ".ignore":
+            info(f"  übersprungen (nicht in {AUSSORTIERT_ORDNER}): {rel}")
+            continue
+        g = p.stat().st_size
+        p.unlink()
+        anzahl, groesse = anzahl + 1, groesse + g
+        leer.append(p.parent)
+        info(f"  gelöscht: {rel}")
+    leere_ordner_entfernen(ordner, leer)
+    ignore = basis / ".ignore"
+    if ignore.exists() and [x.name for x in basis.iterdir()] == [".ignore"]:
+        ignore.unlink()
+        basis.rmdir()
+    log(f"Endgültig gelöscht: {anzahl} Dateien, {groesse / 1e9:.2f} GB")
+    return anzahl, groesse
+
+
+def ignore_anlegen(ordner):
+    """Legt _aussortiert/.ignore an, damit Jellyfin den Ordner überspringt."""
+    ignore = Path(ordner) / AUSSORTIERT_ORDNER / ".ignore"
+    if ignore.parent.is_dir() and not ignore.exists():
+        ignore.write_text("", encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+#  Bibliothek: Serienliste, Prüf-Verlauf und Liste der fehlenden Folgen
+# --------------------------------------------------------------------------- #
+
+FEHLEND_DATEI = DATEN_ORDNER / "missing.json"          # fehlende Folgen (aus den Prüfungen)
+VERLAUF_DATEI = DATEN_ORDNER / "check_history.json"    # letzte Prüfung je Serienordner
+
+
+def _json_lesen(pfad, standard):
+    try:
+        return json.loads(Path(pfad).read_text(encoding="utf-8"))
+    except Exception:
+        return standard
+
+
+def _json_schreiben(pfad, daten):
+    DATEN_ORDNER.mkdir(parents=True, exist_ok=True)
+    tmp = Path(pfad).with_suffix(".tmp")
+    tmp.write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(pfad)
+
+
+FILM_ORDNER = {"filme", "film", "movies", "movie", "kino"}     # Filme: vorerst ausgeklammert
+TMDB_BIB_DATEI = DATEN_ORDNER / "library_tmdb.json"           # Cover/Staffel-Infos je Serienordner
+
+
+def _ist_staffelordner(name):
+    return staffel_aus_ordner(Path(name)) is not None or name.lower() in ("specials", "special")
+
+
+def _ist_serienordner(p):
+    """Serie = hat Staffel-Unterordner (Season 1, Staffel 2 …) oder MKVs mit S01E01 im Namen (bis 2 Ebenen tief)."""
+    try:
+        kinder = list(p.iterdir())
+    except OSError:
+        return False
+    if any(k.is_dir() and _ist_staffelordner(k.name) for k in kinder):
+        return True
+    for k in kinder:
+        if k.is_file() and k.suffix.lower() == ".mkv":
+            return True
+        if k.is_dir() and not k.name.startswith((".", "_")):
+            try:
+                if any(x.suffix.lower() == ".mkv" for x in k.iterdir() if x.is_file()):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def _serie_einlesen(s, gruppe, wurzel):
+    eintrag = {"pfad": str(s), "name": s.name, "gruppe": gruppe, "wurzel": str(wurzel), "staffeln": [],
+               "dateien": 0, "ohne_nummer": 0, "fehler": None}
+    try:
+        gruppen, ohne = serie_dateien(s)
+        for nr, dateien in sorted(gruppen.items(), key=lambda x: (x[0] == 0, x[0])):
+            ordner = {}
+            for d, folgen in dateien:
+                ordner[d.parent] = ordner.get(d.parent, 0) + 1
+            haupt = max(ordner, key=ordner.get)
+            folgen_set = {f for _, fl in dateien for f in fl}
+            eintrag["staffeln"].append({"nr": nr, "anzahl": len(dateien), "folgen": len(folgen_set),
+                                        "ordner": str(haupt)})
+        eintrag["dateien"] = sum(len(v) for v in gruppen.values())
+        eintrag["ohne_nummer"] = len(ohne)
+        # unsortierte Rips (title_t00.mkv …): Staffelordner nach Ordnernamen zeigen
+        unsortiert = {}
+        for d in ohne:
+            st_ordner = next((q for q in [d.parent, d.parent.parent] if _ist_staffelordner(q.name)), d.parent)
+            unsortiert[st_ordner] = unsortiert.get(st_ordner, 0) + 1
+        for q, n in sorted(unsortiert.items(), key=lambda x: natuerlich(str(x[0]))):
+            eintrag["staffeln"].append({"nr": staffel_aus_ordner(q), "anzahl": n, "folgen": 0, "ordner": str(q),
+                                        "unsortiert": True, "name": q.name})
+    except OSError as e:
+        eintrag["fehler"] = str(e)
+    return eintrag
+
+
+def bibliothek_scannen(wurzeln):
+    """Findet die Serien unter den Stammordnern. Sammelordner (z. B. Media → Shows, Nicht Sortiert) werden
+    durchsucht, Filmordner übersprungen. Jede Serie bekommt als „gruppe“ den Sammelordner, in dem sie liegt.
+    Liest keine MKV, zählt nur Dateien."""
+    serien = []
+
+    def durchsuchen(ordner, wurzel, tiefe):
+        try:
+            unter = sorted((p for p in ordner.iterdir() if p.is_dir() and not p.name.startswith((".", "_", "$"))
+                            and p.name.lower() not in FILM_ORDNER and p.name.lower() not in EXTRA_ORDNER_NAMEN),
+                           key=lambda p: natuerlich(p.name))
+        except OSError as e:
+            serien.append({"pfad": str(ordner), "name": ordner.name, "gruppe": ordner.name, "wurzel": str(wurzel),
+                           "staffeln": [], "dateien": 0, "ohne_nummer": 0, "fehler": str(e)})
+            return
+        gruppe = ordner.name if ordner != wurzel else (wurzel.name or str(wurzel))
+        for p in unter:
+            if _ist_serienordner(p):
+                serien.append(_serie_einlesen(p, gruppe, wurzel))
+            elif tiefe < 2:
+                durchsuchen(p, wurzel, tiefe + 1)   # Sammelordner wie „Shows“ oder „Nicht Sortiert“
+
+    for w in wurzeln:
+        w = Path(w)
+        if _ist_serienordner(w):   # Stammordner ist selbst eine Serie
+            serien.append(_serie_einlesen(w, w.parent.name, w.parent))
+        else:
+            durchsuchen(w, w, 0)
+    return serien
+
+
+def bibliothek_tmdb(tmdb, ordner, name, tmdb_id=None):
+    """Cover, Jahr und Folgenzahl je Staffel von TMDB für einen Serienordner (zwischengespeichert).
+    tmdb_id aus einer Prüfung hat Vorrang, sonst Suche nach dem Ordnernamen."""
+    schluessel = _ausnahmen_schluessel(ordner)
+    cache = _json_lesen(TMDB_BIB_DATEI, {})
+    alt = cache.get(schluessel)
+    if alt and (not tmdb_id or alt.get("id") == tmdb_id) and time.time() - alt.get("zeit", 0) < 7 * 86400:
+        return alt
+    automatisch = not tmdb_id
+    if not tmdb_id:
+        such = re.sub(r"\s*[\(\[]\d{4}[\)\]]\s*$", "", name).strip()
+        treffer = tmdb._get("/search/tv", query=such).get("results", [])
+        if not treffer and " - " in such:
+            treffer = tmdb._get("/search/tv", query=such.split(" - ")[0]).get("results", [])
+        if not treffer:
+            info_ = {"id": None, "zeit": time.time()}
+            cache[schluessel] = info_
+            _json_schreiben(TMDB_BIB_DATEI, cache)
+            return info_
+        tmdb_id = treffer[0]["id"]
+    d = tmdb._get(f"/tv/{tmdb_id}")
+    info_ = {"id": tmdb_id, "name": d.get("name"), "jahr": (d.get("first_air_date") or "")[:4],
+             "bild": "https://image.tmdb.org/t/p/w154" + d["poster_path"] if d.get("poster_path") else None,
+             "status": d.get("status"), "automatisch": automatisch,
+             "staffeln": {str(x["season_number"]): x.get("episode_count", 0) for x in d.get("seasons", [])},
+             "zeit": time.time()}
+    cache[schluessel] = info_
+    _json_schreiben(TMDB_BIB_DATEI, cache)
+    return info_
+
+
+def verlauf_lesen():
+    return _json_lesen(VERLAUF_DATEI, {})
+
+
+def pruefung_merken(ordner, serienname, tmdb_id, bericht):
+    """Merkt sich das Ergebnis der Prüfung (für die Bibliothek) und aktualisiert die Liste der fehlenden Folgen."""
+    schluessel = _ausnahmen_schluessel(ordner)
+    zeilen = [e for st in bericht["staffeln"] for e in st["dateien"]]
+    verlauf = verlauf_lesen()
+    verlauf[schluessel] = {
+        "pfad": str(ordner), "serie": serienname, "tmdb_id": tmdb_id, "datum": time.strftime("%Y-%m-%d %H:%M"),
+        "geprueft": len(zeilen), "probleme": sum(1 for e in zeilen if e["status"] not in ("ok", "zaehlung")),
+        "fehlend": sum(len(st["fehlend"]) for st in bericht["staffeln"]), "abgebrochen": bericht["abgebrochen"]}
+    _json_schreiben(VERLAUF_DATEI, verlauf)
+
+    # Nur vollständig geprüfte Staffeln zählen (bei Abbruch ist die letzte unvollständig)
+    staffeln = [st for st in bericht["staffeln"] if not st["fehler"]]
+    if bericht["abgebrochen"] and staffeln:
+        staffeln = staffeln[:-1]
+    liste = _json_lesen(FEHLEND_DATEI, [])
+    alt = {x["id"]: x for x in liste}
+    geprueft = {st["staffel"] for st in staffeln}
+    liste = [x for x in liste if x["ordner"] != schluessel or x["staffel"] not in geprueft]
+    heute = time.strftime("%Y-%m-%d")
+    for st in staffeln:
+        for f in st["fehlend"]:
+            fid = f"{schluessel}|{st['staffel']}|{f}"
+            vorher = alt.get(fid, {})
+            ordner_staffel = next((str(e["datei"].parent) for e in st["dateien"]), str(ordner))
+            liste.append({"id": fid, "ordner": schluessel, "pfad": str(ordner), "serie": serienname,
+                          "tmdb_id": tmdb_id, "staffel": st["staffel"], "folge": f, "titel": st["titel"].get(f),
+                          "staffel_ordner": ordner_staffel, "seit": vorher.get("seit", heute),
+                          "erledigt": vorher.get("erledigt", False), "notiz": vorher.get("notiz", "")})
+    liste.sort(key=lambda x: (natuerlich(x["serie"] or ""), x["staffel"] == 0, x["staffel"], x["folge"]))
+    _json_schreiben(FEHLEND_DATEI, liste)
+
+
+def fehlend_lesen():
+    return _json_lesen(FEHLEND_DATEI, [])
+
+
+def fehlend_aendern(fid, erledigt=None, notiz=None, entfernen=False):
+    liste = fehlend_lesen()
+    if entfernen:
+        liste = [x for x in liste if x["id"] != fid]
+    else:
+        for x in liste:
+            if x["id"] == fid:
+                if erledigt is not None:
+                    x["erledigt"] = bool(erledigt)
+                if notiz is not None:
+                    x["notiz"] = str(notiz)[:300]
+    _json_schreiben(FEHLEND_DATEI, liste)
+    return liste
+
+
+def pruef_bericht_ausgeben(ordner, bericht):
+    """Kurzer Bericht für die Kommandozeile: nur was nicht passt."""
+    ordner = Path(ordner)
+    probleme = 0
+    info("\n" + "=" * 100)
+    for st in bericht["staffeln"]:
+        ok = sum(1 for e in st["dateien"] if e["status"] in ("ok", "zaehlung"))
+        schlecht = [e for e in st["dateien"] if e["status"] not in ("ok", "zaehlung")]
+        for f, d in st.get("in_doppel", {}).items():
+            info(f"  i E{f:02d} steckt vermutlich in {d} (Datei ist doppelt so lang)")
+        info(f"Staffel {st['staffel']}: {ok}/{len(st['dateien'])} passen"
+             + (f" · {st['fehler']}" if st["fehler"] else "")
+             + (f" · fehlt: {', '.join(f'E{x:02d}' for x in st['fehlend'])}" if st["fehlend"] else ""))
+        for e in schlecht:
+            probleme += 1
+            name = ", ".join(f"E{f:02d}" for f in e["name_folgen"])
+            text = {"falsch": f"ist eigentlich E{(e['ist'] or 0):02d} ({e['score_ist']:.0%})",
+                    "unsicher": f"unsicher – Name {e['score_name']:.0%}, am ehesten E{(e['ist'] or 0):02d} "
+                                f"({e['score_ist']:.0%})",
+                    "doppelt": "Inhalt doppelt vorhanden",
+                    "unbekannt": "Folge gibt es laut TMDB nicht",
+                    "nicht_pruefbar": "nicht prüfbar (" + ("keine Untertitel" if e["keine_untertitel"]
+                                                         else "kein Vergleichs-Untertitel") + ")",
+                    "fehler": f"Fehler: {e['hinweis']}"}.get(e["status"], e["status"])
+            extra = (f" · vertauscht mit {e['vertauscht_mit']}" if e["vertauscht_mit"] else "") \
+                + (f" · gibt es schon als {e['inhalt_schon_da']}" if e["inhalt_schon_da"] else "") \
+                + (f" · Vorschlag: {Path(e['vorschlag']).name}" if e["vorschlag"] else "")
+            info(f"  ✗ {relativ(ordner, e['datei'])}  [Name: {name}]  {text}{extra}")
+    for st in bericht["staffeln"]:
+        for e in st["dateien"]:
+            if e["status"] == "zaehlung":
+                info(f"  i {relativ(ordner, e['datei'])}: TMDB zählt anders – "
+                     + (f"passt zu den Untertiteln für E{e['name_folgen'][0]:02d}" if e["zaehlung"] == "bestaetigt"
+                        else f"gehört bei TMDB zu E{e['ist']:02d} (Teile zusammengefasst)"))
+    if bericht["ohne_nummer"]:
+        info(f"\n{len(bericht['ohne_nummer'])} Dateien ohne S01E01 im Namen (nicht geprüft):")
+        for d in bericht["ohne_nummer"][:20]:
+            info(f"  · {relativ(ordner, d)}")
+    info("=" * 100)
+    info("Alles passt." if not probleme else f"{probleme} Dateien passen nicht oder sind unsicher.")
+    return probleme
+
+
 def neuer_name(serienname, staffel, ep, titel, endung=".mkv"):
     return dateiname_sauber(f"{serienname} - S{staffel:02d}E{ep:02d} - {titel}") + endung
 
@@ -1629,6 +2281,7 @@ def umbenennen_ausfuehren(ordner, plan):
         w = csv.writer(f, delimiter=";")
         if neu_log:
             w.writerow(["alt", "neu", "zeit"])
+        zeit = time.strftime("%Y-%m-%d %H:%M:%S")  # gleiche Zeit für den ganzen Durchgang (für Rückgängig)
         zwischen = []
         for i, (d, ziel) in enumerate(ziele):
             tmp = d.with_name(f"{TMP_PREFIX}{i}_{d.name}")
@@ -1638,11 +2291,39 @@ def umbenennen_ausfuehren(ordner, plan):
             ziel.parent.mkdir(parents=True, exist_ok=True)
             tmp.rename(ziel)
             alt_rel, neu_rel = relativ(ordner, d), relativ(ordner, ziel)
-            w.writerow([alt_rel, neu_rel, time.strftime("%Y-%m-%d %H:%M:%S")])
+            w.writerow([alt_rel, neu_rel, zeit])
             info(f"  {alt_rel} -> {neu_rel}")
             erledigt.append((alt_rel, neu_rel))
     leere_ordner_entfernen(ordner, [d.parent for d, _ in ziele])
     return erledigt
+
+
+def main_pruefen(cfg, ordner, args):
+    """Kommandozeile: schon sortierte Serie prüfen."""
+    t0 = time.time()
+    tmdb = Tmdb(cfg.get("tmdb", "api_key", fallback="").strip(),
+                cfg.get("allgemein", "titel_sprache", fallback="en-US"))
+    if args.tmdb_id:
+        tmdb_id, serienname = args.tmdb_id, tmdb.serie(args.tmdb_id)
+    else:
+        tmdb_id, serienname = tmdb.serie_suchen(args.serie or ordner.name)
+    info(f"Serie: {serienname} (TMDB {tmdb_id})")
+    bericht = serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner,
+                            staffeln=[args.staffel] if args.staffel is not None else None)
+    pruef_bericht_ausgeben(ordner, bericht)
+    pruefung_merken(ordner, serienname, tmdb_id, bericht)
+    info(f"Dauer: {time.time() - t0:.0f} s")
+    plan = [(e["datei"], e["vorschlag"]) for st in bericht["staffeln"] for e in st["dateien"] if e["vorschlag"]]
+    if not plan:
+        return
+    if not args.ausfuehren:
+        info(f"\n{len(plan)} Korrektur-Vorschläge. Zum Umbenennen denselben Befehl mit --ausfuehren starten.")
+        return
+    try:
+        umbenennen_ausfuehren(ordner, plan)
+    except RuntimeError as e:
+        sys.exit(f"Abbruch: {e}")
+    info(f"\nKorrigiert. Rückgängig:  python series_renamer.py \"{ordner}\" --rueckgaengig")
 
 
 def main():
@@ -1656,6 +2337,10 @@ def main():
     ap.add_argument("--ausfuehren", action="store_true", help="wirklich umbenennen (sonst nur Vorschau)")
     ap.add_argument("--auch-unsichere", action="store_true", help="auch unsichere Treffer umbenennen")
     ap.add_argument("--rueckgaengig", action="store_true", help="letzte Umbenennung rückgängig machen")
+    ap.add_argument("--pruefen", action="store_true",
+                    help="schon sortierte Serie prüfen: ordner = Serienordner (mit Season 1, Season 2 …); "
+                         "meldet nur, was nicht passt. Mit --ausfuehren werden falsche Namen korrigiert, "
+                         "mit --staffel nur diese Staffel")
     args = ap.parse_args()
 
     ordner = Path(args.ordner)
@@ -1666,6 +2351,8 @@ def main():
         return rueckgaengig(ordner)
 
     cfg = lade_config()
+    if args.pruefen:
+        return main_pruefen(cfg, ordner, args)
     staffel = args.staffel or staffel_aus_ordner(ordner)
     if staffel is None:
         sys.exit("Staffel nicht erkennbar – bitte mit --staffel angeben.")

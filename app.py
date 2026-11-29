@@ -279,24 +279,24 @@ def ordner_info(pfad):
             "log_vorhanden": su.undo_log(p) is not None}
 
 
-def ordner_dialog():
+def ordner_dialog(titel=None, start=None):
     """Öffnet den Windows-Ordnerdialog (läuft auf diesem PC)."""
     import tkinter
     from tkinter import filedialog
     root = tkinter.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
-    start = merker_lesen().get("letzter_ordner") or str(Path.home())
+    start = start or merker_lesen().get("letzter_ordner") or str(Path.home())
     pfad = filedialog.askdirectory(parent=root, initialdir=start,
-                                   title="Ordner mit den MKV-Dateien wählen")
+                                   title=titel or L("Ordner mit den MKV-Dateien wählen", "Choose the folder with the MKV files"))
     root.destroy()
     return pfad or None
 
 
 def scan_starten(tmdb_id, staffel, ordner):
     with Z.lock:
-        if Z.scan.get("laeuft"):
-            raise RuntimeError(L("Es läuft schon ein Scan.", "A scan is already running."))
+        if Z.scan.get("laeuft") or P.status.get("laeuft"):
+            raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
         Z.scan = {"laeuft": True, "schritt": L("Starte …", "Starting …"), "i": 0, "n": 0, "datei": "",
                   "zeilen": [], "fehler": None, "fertig": False, "start": time.time()}
     sprache = getattr(_SPRACHE, "wert", "de")
@@ -399,7 +399,10 @@ def _datei_im_ordner(name):
 
 
 def abspielen(name):
-    p = _datei_im_ordner(name)
+    _starte_player(_datei_im_ordner(name))
+
+
+def _starte_player(p):
     player = Z.cfg.get("allgemein", "player", fallback="").strip() if Z.cfg else ""
     if player:
         subprocess.Popen([player, str(p)])
@@ -485,6 +488,337 @@ def os_kontingent_abfragen():
             return ZAEHLER.os_info
     except Exception:
         return None
+
+
+# --------------------------------------------------------------------------- #
+#  Prüfen: schon sortierte Serien kontrollieren
+# --------------------------------------------------------------------------- #
+
+class Pruefzustand:
+    def __init__(self):
+        self.status = {"laeuft": False}
+        self.ordner = None      # Serienordner
+        self.serie = None       # {id, name, imdb}
+        self.bericht = None
+        self.abbruch = False
+
+
+P = Pruefzustand()
+
+
+def pruef_ordner_info(pfad):
+    """Serienordner einlesen: welche Staffeln mit wie vielen Folgen-Dateien."""
+    p = Path(pfad)
+    if not p.is_dir():
+        return {"ok": False, "fehler": L("Ordner nicht gefunden oder nicht erreichbar", "Folder not found or not reachable")}
+    gruppen, ohne = su.serie_dateien(p)
+    if not gruppen and su.staffel_aus_ordner(p) is not None and p.parent != p:
+        hinweis = "staffelordner"   # vermutlich einen Staffelordner statt des Serienordners gewählt
+    else:
+        hinweis = None
+    P.ordner = p
+    merker_schreiben(letzter_pruef_ordner=str(p))
+    name = p.name
+    if su.staffel_aus_ordner(p) is not None and gruppen and len(gruppen) == 1:
+        name = p.parent.name    # nur ein Staffelordner gewählt -> Serienname vom Elternordner
+    return {"ok": True, "pfad": str(p),
+            "staffeln": [{"nr": s, "anzahl": len(v)} for s, v in sorted(gruppen.items(), key=lambda x: (x[0] == 0, x[0]))],
+            "anzahl": sum(len(v) for v in gruppen.values()),
+            "ohne_nummer": [su.relativ(p, d) for d in ohne][:200], "ohne_anzahl": len(ohne),
+            "letzte_serie": (lambda v: {"id": v["tmdb_id"], "name": v["serie"]} if v and v.get("tmdb_id") else None)(
+                su.verlauf_lesen().get(su._ausnahmen_schluessel(p))),
+            "serie_vorschlag": re.sub(r"\s*[\(\[]\d{4}[\)\]]\s*$", "", name), "hinweis": hinweis,
+            "log_vorhanden": su.undo_log(p) is not None}
+
+
+def pruefung_starten(tmdb_id, ordner, staffeln):
+    with Z.lock:
+        if Z.scan.get("laeuft") or P.status.get("laeuft"):
+            raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
+        P.status = {"laeuft": True, "schritt": L("Starte …", "Starting …"), "i": 0, "n": 0, "datei": "",
+                    "zeilen": [], "fehler": None, "fertig": False, "start": time.time()}
+        P.abbruch = False
+    sprache = getattr(_SPRACHE, "wert", "de")
+    threading.Thread(target=_pruefung, args=(tmdb_id, Path(ordner), staffeln, sprache), daemon=True).start()
+
+
+def _pruefung(tmdb_id, ordner, staffeln, sprache="de"):
+    _SPRACHE.wert = sprache
+    original_info = su.info
+
+    def info_mit_anzeige(text=""):
+        original_info(text)
+        with Z.lock:
+            P.status["zeilen"] = (P.status["zeilen"] + [str(text)])[-300:]
+
+    su.info = info_mit_anzeige
+    try:
+        su.protokoll_starten(f"Oberfläche: Prüfen TMDB {tmdb_id}, {ordner}, Staffeln {staffeln}")
+        Z.laden()
+        tmdb = Z.tmdb_noetig()
+        d = tmdb._get(f"/tv/{tmdb_id}")
+        imdb_id, _ = tmdb.externe_ids(tmdb_id)
+        P.serie = {"id": tmdb_id, "name": d.get("name"),
+                   "imdb": f"https://www.imdb.com/title/{imdb_id}/" if imdb_id else None}
+
+        def fortschritt(i, n, name):
+            with Z.lock:
+                P.status.update(i=i, n=n, datei=name, schritt=L("Prüfe …", "Checking …"))
+
+        bericht = su.serie_pruefen(Z.cfg, tmdb, tmdb_id, P.serie["name"], ordner, staffeln=staffeln,
+                                   fortschritt=fortschritt, abbrechen=lambda: P.abbruch)
+        P.bericht, P.ordner = bericht, ordner
+        try:
+            su.pruefung_merken(ordner, P.serie["name"], tmdb_id, bericht)   # Bibliothek + fehlende Folgen
+        except Exception:
+            su.log(traceback.format_exc())
+        with Z.lock:
+            P.status.update(fertig=True, schritt=L("Abgebrochen", "Cancelled") if bericht["abgebrochen"]
+                            else L("Fertig", "Done"), dauer=time.time() - P.status["start"])
+        os_kontingent_abfragen()
+    except BaseException as e:  # auch sys.exit aus dem Programmkern abfangen
+        su.log(traceback.format_exc())
+        with Z.lock:
+            P.status.update(fehler=str(e) or e.__class__.__name__, schritt=L("Fehler", "Error"))
+    finally:
+        su.info = original_info
+        with Z.lock:
+            P.status["laeuft"] = False
+
+
+def pruef_bericht_json():
+    b = P.bericht
+    if not b:
+        return None
+    rel = lambda d: su.relativ(P.ordner, d)
+    staffeln = []
+    for st in b["staffeln"]:
+        titel = st["titel"]
+        dateien = []
+        for e in st["dateien"]:
+            dateien.append({
+                "datei": rel(e["datei"]), "staffel": e["staffel"], "name_folgen": e["name_folgen"],
+                "name_titel": [titel.get(f) for f in e["name_folgen"]],
+                "status": e["status"], "ist": e["ist"], "ist_titel": titel.get(e["ist"]) if e["ist"] else None,
+                "score_name": round(e["score_name"], 4), "score_ist": round(e["score_ist"], 4),
+                "abstand": round(e["abstand"], 4), "top": [[ep, round(v, 4), titel.get(ep)] for ep, v in e["top"]],
+                "quelle": e["quelle"], "hinweis": e["hinweis"], "dauer": round(e["dauer"], 1), "zeit": e["zeit"],
+                "laenge": e["laenge"], "titel_abweichung": e["titel_abweichung"],
+                "nicht_bei_tmdb": e["nicht_bei_tmdb"], "ohne_vergleich": e["ohne_vergleich"],
+                "keine_untertitel": e["keine_untertitel"], "doppelt_mit": e["doppelt_mit"],
+                "vertauscht_mit": e["vertauscht_mit"], "inhalt_schon_da": e["inhalt_schon_da"],
+                "vorschlag": e["vorschlag"], "korrigiert": e.get("korrigiert", False),
+                "zaehlung": e.get("zaehlung"), "ausnahme": e.get("ausnahme", False),
+                "status_vorher": e.get("status_vorher"), "aussortiert": e.get("aussortiert", False),
+                "geloescht": e.get("geloescht", False),
+            })
+        staffeln.append({"staffel": st["staffel"], "folgen": st["folgen"], "referenzen": st["referenzen"],
+                         "extra_referenzen": st.get("extra_referenzen", []),
+                         "in_doppel": [[f, titel.get(f), d] for f, d in sorted(st.get("in_doppel", {}).items())],
+                         "fehler": st["fehler"], "fehlend": [[f, titel.get(f)] for f in st["fehlend"]],
+                         "dateien": dateien})
+    return {"serie": P.serie, "ordner": str(P.ordner), "abgebrochen": b["abgebrochen"], "staffeln": staffeln,
+            "ohne_nummer": [rel(d) for d in b["ohne_nummer"]][:200], "ohne_anzahl": len(b["ohne_nummer"]),
+            "log_vorhanden": su.undo_log(P.ordner) is not None}
+
+
+def _pruef_eintraege():
+    return [e for st in (P.bericht or {}).get("staffeln", []) for e in st["dateien"]]
+
+
+def pruef_korrigieren(dateien):
+    """Benennt die ausgewählten Dateien nach dem Vorschlag der Prüfung um (rückgängig machbar)."""
+    if not P.bericht:
+        raise RuntimeError(L("Erst prüfen.", "Run a check first."))
+    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+        raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
+    auswahl = set(dateien or [])
+    plan, eintraege = [], []
+    for e in _pruef_eintraege():
+        if su.relativ(P.ordner, e["datei"]) in auswahl and e["vorschlag"] and not e.get("korrigiert"):
+            plan.append((e["datei"], e["vorschlag"]))
+            eintraege.append(e)
+    if not plan:
+        raise RuntimeError(L("Nichts ausgewählt.", "Nothing selected."))
+    su.protokoll_starten(f"Oberfläche: Prüfen – korrigieren in {P.ordner}")
+    erledigt = su.umbenennen_ausfuehren(P.ordner, plan)
+    neu = dict(erledigt)
+    for e in eintraege:
+        alt = su.relativ(P.ordner, e["datei"])
+        if alt in neu:
+            e["vor_korrektur"] = {k: v for k, v in e.items() if k != "vor_korrektur"}
+            e.update(datei=P.ordner / neu[alt], korrigiert=True, name_folgen=[e["ist"]], status="ok",
+                     vorschlag=None, titel_abweichung=False)
+    return erledigt
+
+
+def pruef_rueckgaengig():
+    if not P.ordner:
+        raise RuntimeError(L("Kein Ordner gewählt.", "No folder selected."))
+    log = su.undo_log(P.ordner)
+    if not log:
+        raise RuntimeError(L("Keine Umbenennung zum Rückgängigmachen gefunden.", "Nothing to undo in this folder."))
+    import csv
+    with open(log, newline="", encoding="utf-8") as f:
+        zeilen = list(csv.DictReader(f, delimiter=";"))
+    su.rueckgaengig(P.ordner)
+    zurueck = {z["neu"]: z["alt"] for z in zeilen}
+    # Einträge mit gespeichertem Zustand vor der Korrektur wiederherstellen
+    for st in (P.bericht or {}).get("staffeln", []):
+        for i, e in enumerate(st["dateien"]):
+            if e.get("vor_korrektur") and su.relativ(P.ordner, e["datei"]) in zurueck:
+                st["dateien"][i] = e["vor_korrektur"]
+    return len(zeilen)
+
+
+def pruef_ausfuehren(korrigieren, aussortieren):
+    """„Fertig“: alle angehakten Korrekturen und Aussortierungen in einem Durchgang (ein Rückgängig)."""
+    if not P.bericht:
+        raise RuntimeError(L("Erst prüfen.", "Run a check first."))
+    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+        raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
+    korr, weg = set(korrigieren or []), set(aussortieren or [])
+    plan, art = [], {}
+    for e in _pruef_eintraege():
+        rel = su.relativ(P.ordner, e["datei"])
+        if e.get("korrigiert") or e.get("aussortiert"):
+            continue
+        if rel in weg:
+            plan.append((e["datei"], f"{su.AUSSORTIERT_ORDNER}/{rel}"))
+            art[rel] = (e, "weg")
+        elif rel in korr and e["vorschlag"]:
+            plan.append((e["datei"], e["vorschlag"]))
+            art[rel] = (e, "korr")
+    if not plan:
+        raise RuntimeError(L("Nichts angehakt.", "Nothing ticked."))
+    su.protokoll_starten(f"Oberfläche: Prüfen – Fertig in {P.ordner}")
+    neu = dict(su.umbenennen_ausfuehren(P.ordner, plan))
+    su.ignore_anlegen(P.ordner)
+    n_korr = n_weg = 0
+    for rel, (e, was) in art.items():
+        if rel not in neu:
+            continue
+        e["vor_korrektur"] = {k: v for k, v in e.items() if k != "vor_korrektur"}
+        if was == "weg":
+            e.update(datei=P.ordner / neu[rel], aussortiert=True, vorschlag=None)
+            n_weg += 1
+        else:
+            e.update(datei=P.ordner / neu[rel], korrigiert=True, name_folgen=[e["ist"]], status="ok",
+                     vorschlag=None, titel_abweichung=False)
+            n_korr += 1
+    return n_korr, n_weg
+
+
+def pruef_aussortiert_liste():
+    if not P.ordner:
+        return {"dateien": [], "bytes": 0}
+    liste = su.aussortierte_dateien(P.ordner)
+    return {"dateien": [{"datei": r, "bytes": b} for r, b in liste], "bytes": sum(b for _, b in liste)}
+
+
+def pruef_aussortiert_loeschen(dateien):
+    """Löscht die (vorher angezeigten) Dateien in _aussortiert endgültig."""
+    if not P.ordner:
+        raise RuntimeError(L("Kein Ordner gewählt.", "No folder selected."))
+    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+        raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
+    su.protokoll_starten(f"Oberfläche: Prüfen – aussortierte Dateien löschen in {P.ordner}")
+    n, b = su.aussortierte_loeschen(P.ordner, dateien or [])
+    weg = set(dateien or [])
+    for e in _pruef_eintraege():
+        if e.get("aussortiert") and su.relativ(P.ordner, e["datei"]) in weg and not e["datei"].exists():
+            e.update(geloescht=True, vor_korrektur=None)
+    return n, b
+
+
+def pruef_aussortieren(dateien):
+    """Doppelte Dateien nach <Serienordner>/_aussortiert/ verschieben (rückgängig machbar)."""
+    if not P.bericht:
+        raise RuntimeError(L("Erst prüfen.", "Run a check first."))
+    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+        raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
+    auswahl = set(dateien or [])
+    eintraege = [e for e in _pruef_eintraege() if su.relativ(P.ordner, e["datei"]) in auswahl
+                 and not e.get("aussortiert") and not e.get("korrigiert")]
+    if not eintraege:
+        raise RuntimeError(L("Nichts ausgewählt.", "Nothing selected."))
+    su.protokoll_starten(f"Oberfläche: Prüfen – aussortieren in {P.ordner}")
+    neu = dict(su.aussortieren(P.ordner, [e["datei"] for e in eintraege]))
+    for e in eintraege:
+        alt = su.relativ(P.ordner, e["datei"])
+        if alt in neu:
+            e["vor_korrektur"] = {k: v for k, v in e.items() if k != "vor_korrektur"}
+            e.update(datei=P.ordner / neu[alt], aussortiert=True, vorschlag=None)
+    return len(neu)
+
+
+def pruef_ausnahme(name, an=True):
+    """„Passt so“: Datei als korrekt merken (data/check_exceptions.json) bzw. wieder aufheben."""
+    if not P.bericht:
+        raise RuntimeError(L("Erst prüfen.", "Run a check first."))
+    for e in _pruef_eintraege():
+        if su.relativ(P.ordner, e["datei"]) != name:
+            continue
+        su.ausnahme_setzen(P.ordner, name, e["datei"], an)
+        if an and not e.get("ausnahme"):
+            e.update(ausnahme=True, status_vorher=e["status"], status="ok")
+        elif not an and e.get("ausnahme"):
+            e.update(ausnahme=False, status=e.get("status_vorher") or "unsicher", status_vorher=None)
+        return
+    raise RuntimeError(L("Datei nicht gefunden: ", "File not found: ") + name)
+
+
+# --------------------------------------------------------------------------- #
+#  Bibliothek
+# --------------------------------------------------------------------------- #
+
+def bibliothek_wurzeln():
+    return [w for w in merker_lesen().get("bibliothek", []) if w]
+
+
+def bibliothek_json():
+    wurzeln = bibliothek_wurzeln()
+    verlauf = su.verlauf_lesen()
+    serien = su.bibliothek_scannen(wurzeln)
+    for s in serien:
+        s["pruefung"] = verlauf.get(su._ausnahmen_schluessel(s["pfad"]))
+    return {"wurzeln": wurzeln, "serien": serien}
+
+
+def bibliothek_wurzel(pfad, entfernen=False):
+    wurzeln = bibliothek_wurzeln()
+    if entfernen:
+        wurzeln = [w for w in wurzeln if w != pfad]
+    else:
+        if not Path(pfad).is_dir():
+            raise RuntimeError(L("Ordner nicht gefunden oder nicht erreichbar", "Folder not found or not reachable"))
+        if pfad not in wurzeln:
+            wurzeln.append(pfad)
+    merker_schreiben(bibliothek=wurzeln)
+    return wurzeln
+
+
+def ordner_oeffnen(pfad):
+    """Öffnet einen Ordner im Explorer – nur innerhalb der Bibliothek oder des geprüften Ordners."""
+    p = Path(pfad)
+    erlaubt = [Path(w).resolve() for w in bibliothek_wurzeln()] + ([P.ordner.resolve()] if P.ordner else []) \
+        + ([Z.ordner.resolve()] if Z.ordner else [])
+    r = p.resolve()
+    if not p.is_dir() or not any(r == w or w in r.parents for w in erlaubt):
+        raise RuntimeError(L("Ordner nicht gefunden: ", "Folder not found: ") + str(pfad))
+    if sys.platform == "win32":
+        os.startfile(str(p))
+    else:
+        subprocess.Popen(["xdg-open", str(p)])
+
+
+def pruef_abspielen(name):
+    if not P.ordner:
+        raise RuntimeError(L("Kein Ordner gewählt.", "No folder selected."))
+    p = P.ordner / name
+    if P.ordner.resolve() not in p.resolve().parents or not p.is_file():
+        raise RuntimeError(L("Datei nicht gefunden: ", "File not found: ") + name)
+    _starte_player(p)
 
 
 # --------------------------------------------------------------------------- #
@@ -728,10 +1062,29 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(roh)
+            elif url.path.startswith("/assets/"):
+                # Logo/Icons – nur einfache Dateinamen aus dem Ordner assets/
+                name = url.path[len("/assets/"):]
+                typen = {".png": "image/png", ".ico": "image/x-icon"}
+                datei = su.SKRIPT_ORDNER / "assets" / name
+                endung = datei.suffix.lower()
+                if (not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or endung not in typen
+                        or not datei.is_file()):
+                    return self._fehler("nicht gefunden", 404)
+                roh = datei.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", typen[endung])
+                self.send_header("Content-Length", str(len(roh)))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                self.wfile.write(roh)
             elif url.path == "/api/start":
                 e = merker_lesen()
                 self._antwort({"letzter_ordner": e.get("letzter_ordner"),
                                "letzte_serie": e.get("letzte_serie"),
+                               "version": su.VERSION,
+                               "letzter_pruef_ordner": e.get("letzter_pruef_ordner"),
+                               "letzte_pruef_serie": e.get("letzte_pruef_serie"),
                                "tmdb_fehlt": Z.tmdb is None,
                                "nicht_entschluesselbar": sorted(su.NICHT_ENTSCHLUESSELBAR)})
             elif url.path == "/api/suche":
@@ -757,6 +1110,27 @@ class Handler(BaseHTTPRequestHandler):
                     s["laufzeit"] = round(time.time() - s["start"], 1)
                 s["ergebnisse"] = ergebnisse_json() if s.get("fertig") else []
                 self._antwort(s)
+            elif url.path == "/api/pruef_ordner":
+                self._antwort(pruef_ordner_info(q.get("pfad", "")))
+            elif url.path == "/api/bibliothek":
+                self._antwort(bibliothek_json())
+            elif url.path == "/api/bibliothek_tmdb":
+                v = su.verlauf_lesen().get(su._ausnahmen_schluessel(q["pfad"])) or {}
+                self._antwort(su.bibliothek_tmdb(Z.tmdb_noetig(), q["pfad"], q.get("name", ""), v.get("tmdb_id")))
+            elif url.path == "/api/fehlend":
+                self._antwort(su.fehlend_lesen())
+            elif url.path == "/api/pruef_aussortiert":
+                self._antwort(pruef_aussortiert_liste())
+            elif url.path == "/api/pruef_status":
+                with Z.lock:
+                    s = {k: v for k, v in P.status.items()}
+                s["zeilen"] = s.get("zeilen", [])[-60:]
+                s["jetzt"] = time.time()
+                if s.get("start"):
+                    s["laufzeit"] = round((s.get("dauer") if not s.get("laeuft") and s.get("dauer") else
+                                           time.time() - s["start"]), 1)
+                s["bericht"] = pruef_bericht_json() if s.get("fertig") else None
+                self._antwort(s)
             elif url.path == "/api/einstellungen":
                 self._antwort(einstellungen_lesen_fuer_anzeige())
             elif url.path == "/api/setup":
@@ -766,7 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
                     os_kontingent_abfragen()
                 self._antwort(ZAEHLER.stand())
             else:
-                self._fehler("unbekannt", 404)
+                self._fehler(L("Diese Funktion kennt das laufende Programm nicht – bitte das schwarze Fenster schließen und start.bat neu starten.", "The running program does not know this function – please close the black window and run start.bat again."), 404)
         except Exception as e:
             su.log(traceback.format_exc())
             self._fehler(e)
@@ -800,6 +1174,56 @@ class Handler(BaseHTTPRequestHandler):
                 n = rueckgaengig()
                 self._antwort({"ok": True, "anzahl": n, "dauer": round(time.time() - t0, 2),
                                "ergebnisse": ergebnisse_json(), **extras_info()})
+            elif self.path == "/api/pruef_ordner_dialog":
+                pfad = ordner_dialog(L("Serienordner wählen (mit Season 1, Season 2 …)",
+                                       "Choose the series folder (containing Season 1, Season 2 …)"),
+                                     merker_lesen().get("letzter_pruef_ordner"))
+                self._antwort(pruef_ordner_info(pfad) if pfad else {"ok": False, "abgebrochen": True})
+            elif self.path == "/api/pruefen":
+                staffeln = daten.get("staffeln")
+                merker_schreiben(letzte_pruef_serie={"id": int(daten["id"]), "name": daten.get("name")})
+                pruefung_starten(int(daten["id"]), daten["ordner"],
+                                 [int(x) for x in staffeln] if staffeln is not None else None)
+                self._antwort({"ok": True})
+            elif self.path == "/api/pruef_abbrechen":
+                P.abbruch = True
+                self._antwort({"ok": True})
+            elif self.path == "/api/pruef_korrigieren":
+                t0 = time.time()
+                erledigt = pruef_korrigieren(daten.get("dateien"))
+                self._antwort({"ok": True, "anzahl": len(erledigt), "dauer": round(time.time() - t0, 2),
+                               "bericht": pruef_bericht_json()})
+            elif self.path == "/api/pruef_rueckgaengig":
+                n = pruef_rueckgaengig()
+                self._antwort({"ok": True, "anzahl": n, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/bibliothek_wurzel":
+                self._antwort({"wurzeln": bibliothek_wurzel(daten["pfad"], bool(daten.get("entfernen")))})
+            elif self.path == "/api/bibliothek_dialog":
+                pfad = ordner_dialog(L("Stammordner der Serien wählen (z. B. …\\Media\\Shows)",
+                                       "Choose the folder that holds your series (e.g. …\\Media\\Shows)"))
+                self._antwort({"wurzeln": bibliothek_wurzel(pfad)} if pfad else {"abgebrochen": True})
+            elif self.path == "/api/oeffnen":
+                ordner_oeffnen(daten["pfad"])
+                self._antwort({"ok": True})
+            elif self.path == "/api/fehlend_aendern":
+                self._antwort(su.fehlend_aendern(daten["id"], daten.get("erledigt"), daten.get("notiz"),
+                                                 bool(daten.get("entfernen"))))
+            elif self.path == "/api/pruef_aussortiert_loeschen":
+                n, b = pruef_aussortiert_loeschen(daten.get("dateien"))
+                self._antwort({"ok": True, "anzahl": n, "bytes": b, "bericht": pruef_bericht_json(),
+                               **pruef_aussortiert_liste()})
+            elif self.path == "/api/pruef_ausfuehren":
+                k, w = pruef_ausfuehren(daten.get("korrigieren"), daten.get("aussortieren"))
+                self._antwort({"ok": True, "korrigiert": k, "aussortiert": w, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/pruef_aussortieren":
+                n = pruef_aussortieren(daten.get("dateien"))
+                self._antwort({"ok": True, "anzahl": n, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/pruef_ausnahme":
+                pruef_ausnahme(daten["datei"], bool(daten.get("an", True)))
+                self._antwort({"ok": True, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/pruef_abspielen":
+                pruef_abspielen(daten["datei"])
+                self._antwort({"ok": True})
             elif self.path == "/api/einstellungen":
                 self._antwort(einstellungen_speichern(daten.get("werte")))
             elif self.path == "/api/testen":
@@ -809,7 +1233,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._antwort({"ok": True})
                 threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
             else:
-                self._fehler("unbekannt", 404)
+                self._fehler(L("Diese Funktion kennt das laufende Programm nicht – bitte das schwarze Fenster schließen und start.bat neu starten.", "The running program does not know this function – please close the black window and run start.bat again."), 404)
         except Exception as e:
             su.log(traceback.format_exc())
             self._fehler(e)
