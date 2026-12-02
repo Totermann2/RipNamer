@@ -21,6 +21,7 @@ Benötigt: Python 3.9+, requests, Pillow, MKVToolNix, Tesseract-OCR, optional ff
 """
 
 import argparse
+import concurrent.futures
 import configparser
 import csv
 import hashlib
@@ -49,12 +50,18 @@ try:
 except ImportError:
     sys.exit("Fehlt: Pillow  ->  pip install requests pillow")
 
-VERSION = "1.8"
-SKRIPT_ORDNER = Path(__file__).resolve().parent
+VERSION = "1.9"
+if getattr(sys, "frozen", False):   # als RipNamer.exe gestartet (PyInstaller)
+    SKRIPT_ORDNER = Path(sys.executable).resolve().parent          # Daten und config.ini neben der EXE
+    RESSOURCEN_ORDNER = Path(getattr(sys, "_MEIPASS", SKRIPT_ORDNER))  # app.html und assets aus der EXE
+else:
+    SKRIPT_ORDNER = Path(__file__).resolve().parent
+    RESSOURCEN_ORDNER = SKRIPT_ORDNER
 CONFIG_DATEI = SKRIPT_ORDNER / "config.ini"
 DATEN_ORDNER = SKRIPT_ORDNER / "data"           # alles, was das Programm selbst anlegt
 CACHE_ORDNER = DATEN_ORDNER / "cache"           # Untertitel (subs/) und OCR-Ergebnisse (ocr/)
-PROTOKOLL_DATEI = DATEN_ORDNER / "log.txt"     # ausführliches Protokoll des letzten Laufs
+PROTOKOLL_DATEI = DATEN_ORDNER / "log.txt"     # ausführliches Protokoll des aktuellen/letzten Laufs
+PROTOKOLL_ORDNER = DATEN_ORDNER / "logs"        # ältere Protokolle (zusammen höchstens log_max_mb)
 ALTE_DATEN_ORDNER = [Path.home() / ".serien_umbenennen",  # frühere Versionen speicherten hier …
                      SKRIPT_ORDNER / "daten"]               # … und hier (deutsche Dateinamen)
 ALTE_DATEINAMEN = {"protokoll.txt": "log.txt", "api_zaehler.json": "api_counter.json",
@@ -64,6 +71,7 @@ LOG_NAME_ALT = "umbenennen_log.csv"             # so hieß es in früheren Versi
 TMP_PREFIX = "__rename_"                        # Zwischenname beim Umbenennen
 EXTRAS_MUSTER = "Staffel {staffel} - Extras {nr}"  # Standardname für Extras ({nr} zweistellig)
 EXTRAS_ORDNER = "extras"                        # Jellyfin/Plex erkennen diesen Ordnernamen
+SPECIALS_ORDNER = "Season 00"                   # Jellyfin: Specials (Staffel 0) gehören in diesen Ordner
 USER_AGENT = f"RipNamer v{VERSION}"
 
 CONFIG_VORLAGE = """\
@@ -120,6 +128,15 @@ mkvtoolnix_ordner = C:\\Program Files\\MKVToolNix
 # Ab welcher Übereinstimmung eine Zuordnung als sicher gilt
 min_score = 0.15
 min_abstand = 0.05
+# Wie viele Dateien gleichzeitig gelesen werden (Texterkennung). 1 = eine nach der anderen
+parallel = 3
+# Extras mit den Specials (Staffel 0) bei TMDB vergleichen und Treffer als S00Exx benennen (ja/nein)
+specials_suchen = ja
+# Wohin erkannte Specials kommen: staffel = in den Staffelordner (bei der Staffel, zu der sie gehören),
+# season00 = in einen eigenen Ordner "Season 00" neben den Staffeln (offizielle Jellyfin-Empfehlung)
+specials_ordner = staffel
+# Ältere Protokolle in data/logs aufheben – zusammen höchstens so viele MB
+log_max_mb = 500
 """
 
 SPRACHE_3 = {"en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita", "nl": "nld"}
@@ -720,6 +737,10 @@ def spu_dekodieren(spu, palette16):
     return bild.resize((bild.width * 2, bild.height * 2), Image.LANCZOS)
 
 
+# Tesseract nutzt sonst selbst mehrere Kerne – wenn wir mehrere Dateien gleichzeitig lesen, bremst das eher.
+OCR_UMGEBUNG = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+
+
 def ocr_bilder(bilder, tesseract, sprache3, pro_aufruf=12):
     """Mehrere Untertitelbilder untereinander auf ein Blatt legen und gemeinsam erkennen."""
     texte = []
@@ -737,7 +758,7 @@ def ocr_bilder(bilder, tesseract, sprache3, pro_aufruf=12):
             blatt.save(tmp, "PNG")
             tmp_pfad = tmp.name
         try:
-            r = subprocess.run([tesseract, tmp_pfad, "stdout", "-l", sprache3, "--psm", "6"],
+            r = subprocess.run([tesseract, tmp_pfad, "stdout", "-l", sprache3, "--psm", "6"], env=OCR_UMGEBUNG,
                                capture_output=True, text=True, encoding="utf-8", errors="ignore")
             if r.returncode != 0 and not r.stdout:
                 raise RuntimeError(r.stderr.strip()[:300])
@@ -882,7 +903,7 @@ class MkvLeser:
 
     # ---- Hauptablauf pro Datei ----------------------------------------------
 
-    def text_lesen(self, datei, meta, ist_eindeutig=None):
+    def text_lesen(self, datei, meta, ist_eindeutig=None, nur_ganz=False):
         """Stufe 1: nur die ersten Minuten lesen. Ist das Ergebnis eindeutig -> fertig.
         Stufe 2: ganze Datei, alle Untertitel.
         ist_eindeutig(text) -> (bool, beschreibung) entscheidet über Stufe 2."""
@@ -896,7 +917,7 @@ class MkvLeser:
         if cache_voll.exists():
             log("  aus Cache (ganze Datei)")
             return cache_voll.read_text(encoding="utf-8"), "Cache, ganze Datei"
-        if cache_teil.exists() and not self.gruendlich:
+        if cache_teil.exists() and not self.gruendlich and not nur_ganz:
             text = cache_teil.read_text(encoding="utf-8")
             if ist_eindeutig is None or ist_eindeutig(text)[0]:
                 log("  aus Cache (Anfang)")
@@ -914,7 +935,7 @@ class MkvLeser:
             f"sprache={spur['properties'].get('language')} name={spur['properties'].get('track_name')}")
 
         # Stufe 1: nur der Anfang (Textspuren brauchen kein OCR -> direkt ganz lesen)
-        if self.ffmpeg and not self.gruendlich and not codec.startswith("S_TEXT"):
+        if self.ffmpeg and not self.gruendlich and not nur_ganz and not codec.startswith("S_TEXT"):
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     ziel, _ = self._spur_holen(datei, spur, meta, tmp, minuten=self.schnell_minuten)
@@ -1309,6 +1330,11 @@ def rueckgaengig(ordner):
             geleert.append(neu.parent)
             info(f"  {relativ(ordner, neu)}  ->  {relativ(ordner, alt)}")
     leere_ordner_entfernen(ordner, geleert)
+    for g in {Path(g) for g in geleert if Path(g).name == SPECIALS_ORDNER}:   # leeren Season 00 wieder weg
+        try:
+            g.rmdir()
+        except OSError:
+            pass
     ignore = ordner / AUSSORTIERT_ORDNER / ".ignore"   # _aussortiert enthält nur noch .ignore -> weg damit
     if ignore.exists() and [p.name for p in ignore.parent.iterdir()] == [".ignore"]:
         ignore.unlink()
@@ -1381,6 +1407,67 @@ class Stoppuhr:
         return sum(x["dauer"] for x in self.als_liste())
 
 
+def _log_grenze_bytes():
+    """log_max_mb aus der config.ini (ohne die ganze Konfiguration zu laden), Standard 500 MB."""
+    try:
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(CONFIG_DATEI, encoding="utf-8")
+        mb = float(cfg.get("allgemein", "log_max_mb", fallback="500").replace(",", ".") or 500)
+    except Exception:
+        mb = 500
+    return max(0.0, mb) * 1024 * 1024
+
+
+def protokoll_aufheben():
+    """Schiebt das letzte log.txt nach data/logs/log_<Datum>_<Uhrzeit>.txt und löscht die ältesten
+    Protokolle, sobald alle zusammen größer als log_max_mb sind (0 = keine alten Protokolle aufheben)."""
+    grenze = _log_grenze_bytes()
+    if PROTOKOLL_DATEI.exists() and PROTOKOLL_DATEI.stat().st_size > 0 and grenze > 0:
+        PROTOKOLL_ORDNER.mkdir(parents=True, exist_ok=True)
+        stempel = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(PROTOKOLL_DATEI.stat().st_mtime))
+        ziel, n = PROTOKOLL_ORDNER / f"log_{stempel}.txt", 1
+        while ziel.exists():
+            n += 1
+            ziel = PROTOKOLL_ORDNER / f"log_{stempel}_{n}.txt"
+        shutil.move(str(PROTOKOLL_DATEI), str(ziel))
+    if not PROTOKOLL_ORDNER.is_dir():
+        return
+    alte = sorted((p for p in PROTOKOLL_ORDNER.glob("log_*.txt") if p.is_file()), key=lambda p: p.stat().st_mtime)
+    gesamt = sum(p.stat().st_size for p in alte)
+    while alte and gesamt > grenze:
+        p = alte.pop(0)
+        gesamt -= p.stat().st_size
+        p.unlink()
+
+
+def cache_stand():
+    """Größe des Zwischenspeichers: {"subs": {anzahl, bytes, serien}, "ocr": {anzahl, bytes}}."""
+    aus = {}
+    for art in ("subs", "ocr"):
+        ordner = CACHE_ORDNER / art
+        dateien = [p for p in ordner.rglob("*") if p.is_file()] if ordner.is_dir() else []
+        aus[art] = {"anzahl": len(dateien), "bytes": sum(p.stat().st_size for p in dateien)}
+    subs = CACHE_ORDNER / "subs"
+    aus["subs"]["serien"] = sum(1 for p in subs.iterdir() if p.is_dir()) if subs.is_dir() else 0
+    return aus
+
+
+def cache_leeren(art):
+    """Löscht heruntergeladene Vergleichs-Untertitel ("subs"), erkannte Texte ("ocr") oder beides ("alle").
+    Beim nächsten Scan wird alles neu geladen bzw. neu erkannt. Gibt die Anzahl gelöschter Dateien zurück."""
+    arten = {"subs": ["subs"], "ocr": ["ocr"], "alle": ["subs", "ocr"]}.get(art)
+    if not arten:
+        raise RuntimeError(f"Unbekannte Auswahl: {art}")
+    anzahl = 0
+    for a in arten:
+        ordner = CACHE_ORDNER / a
+        if ordner.is_dir():
+            anzahl += sum(1 for p in ordner.rglob("*") if p.is_file())
+            shutil.rmtree(ordner, ignore_errors=True)
+    log(f"Cache geleert ({art}): {anzahl} Dateien")
+    return anzahl
+
+
 def protokoll_starten(beschreibung):
     global PROTOKOLL
     if PROTOKOLL:
@@ -1389,6 +1476,10 @@ def protokoll_starten(beschreibung):
         except Exception:
             pass
     DATEN_ORDNER.mkdir(parents=True, exist_ok=True)
+    try:
+        protokoll_aufheben()
+    except OSError:
+        pass  # Aufheben ist nur ein Extra – das neue Protokoll geht trotzdem
     PROTOKOLL = open(PROTOKOLL_DATEI, "w", encoding="utf-8")
     log(f"Start: {beschreibung}")
     log(f"Python {sys.version.split()[0]}, {sys.platform}")
@@ -1407,7 +1498,8 @@ def mkv_dateien(ordner, tiefe=2):
         rel = Path(wurzel).relative_to(ordner)
         if len(rel.parts) >= tiefe:
             unterordner[:] = []
-        unterordner[:] = [u for u in unterordner if u.lower() != EXTRAS_ORDNER and not u.startswith(".")]
+        unterordner[:] = [u for u in unterordner if u.lower() not in (EXTRAS_ORDNER, SPECIALS_ORDNER.lower(), "specials")
+                          and not u.startswith(".")]
         for name in dateien:
             if name.lower().endswith(".mkv") and not name.startswith((TMP_PREFIX, "__umbenennen_")):
                 erg.append(Path(wurzel) / name)
@@ -1459,8 +1551,9 @@ def in_extras_ordner(ordner, datei):
 
 
 def ziel_relativ(ordner, datei, aktion, serienname, staffel, episoden, folgen_in_staffelordner=True,
-                 extra_nr=None, extras_muster=None):
-    """aktion: Folgennummer oder 'extras'. Gibt den Zielpfad relativ zum Staffelordner zurück.
+                 extra_nr=None, extras_muster=None, specials=None):
+    """aktion: Folgennummer, Doppelfolge ("23-24" oder [23, 24]), Special ("sp:5") oder 'extras'.
+    Gibt den Zielpfad relativ zum Staffelordner zurück (Specials: ../Season 00/…).
     Extras: extras/<CD-Ordner>/<Staffel n - Extras nn>.mkv (ohne extra_nr behalten sie ihren Namen)."""
     rel = Path(datei).relative_to(ordner)
     unter = list(rel.parent.parts)
@@ -1469,7 +1562,16 @@ def ziel_relativ(ordner, datei, aktion, serienname, staffel, episoden, folgen_in
             return rel.as_posix()  # liegt schon im extras-Ordner
         name = extras_name(extras_muster, staffel, extra_nr, rel.suffix) if extra_nr else rel.name
         return "/".join([EXTRAS_ORDNER] + unter + [name])
-    name = neuer_name(serienname, staffel, int(aktion), episoden[int(aktion)], Path(datei).suffix)
+    sp = special_nummer(aktion)
+    if sp is not None:
+        titel = (specials or {}).get(sp) or f"Special {sp}"
+        name = neuer_name(serienname, 0, sp, titel, rel.suffix)
+        unterordner = specials_ordner_relativ(ordner)
+        return f"{unterordner}/{name}" if unterordner else name
+    folgen = aktion_folgen(aktion)
+    if not folgen:
+        raise RuntimeError(f"Unbekannte Auswahl: {aktion}")
+    name = neuer_name(serienname, staffel, folgen, [episoden[f] for f in folgen], Path(datei).suffix)
     return name if folgen_in_staffelordner else "/".join(unter + [name])
 
 
@@ -1522,11 +1624,42 @@ def untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden):
     return referenzen, cache
 
 
+def anzahl_parallel(cfg):
+    """Wie viele Dateien gleichzeitig gelesen werden (config: parallel, 1 bis 8)."""
+    try:
+        n = int(float(str(cfg.get("allgemein", "parallel", fallback="3")).strip() or 3))
+    except ValueError:
+        n = 3
+    return max(1, min(8, n))
+
+
+def parallel_ausfuehren(auftraege, arbeit, n, fertig=None, abbrechen=None):
+    """Führt arbeit(auftrag) für alle Aufträge mit n gleichzeitigen Arbeitern aus.
+    fertig(anzahl_erledigt, auftrag) wird nach jedem Auftrag aufgerufen. Gibt {auftrag: ergebnis} zurück;
+    nach abbrechen() werden keine neuen Aufträge mehr begonnen (fehlen dann im Ergebnis)."""
+    abbrechen = abbrechen or (lambda: False)
+    ergebnisse = {}
+
+    def sicher(auftrag):
+        if abbrechen():
+            return auftrag, None, True
+        return auftrag, arbeit(auftrag), False
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, n)) as pool:
+        for nr, zukunft in enumerate(concurrent.futures.as_completed([pool.submit(sicher, a) for a in auftraege]), 1):
+            auftrag, erg, uebersprungen = zukunft.result()
+            if not uebersprungen:
+                ergebnisse[auftrag] = erg
+            if fertig:
+                fertig(nr, auftrag)
+    return ergebnisse
+
+
 def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortschritt=None, laufzeit=None,
                 phase=None):
     """Liest alle MKVs, vergleicht und ordnet zu.
     Gibt Liste von Ergebnissen zurück (eine pro Datei, gleiche Reihenfolge wie dateien):
-    {datei, ep, status ('OK','??','AU','-'), score, abstand, quelle, hinweis, top}"""
+    {datei, ep, doppel ([23, 24] bei Doppelfolgen), status ('OK','??','AU','-'), score, abstand, quelle, hinweis, top}"""
     min_score = cfg.getfloat("allgemein", "min_score", fallback=0.15)
     min_abstand = cfg.getfloat("allgemein", "min_abstand", fallback=0.05)
     schnell_score = cfg.getfloat("allgemein", "schnell_min_score", fallback=0.50)
@@ -1547,8 +1680,8 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         lange = [v for v in dauer.values() if v >= 5]
         median = statistics.median(lange) if lange else (statistics.median(dauer.values()) if dauer else 0)
         herkunft = "Dateien über 5 min"
-    info(f"Typische Folgenlänge: {median:.0f} min ({herkunft}) – kürzer als {0.4 * median:.0f} min "
-         f"oder länger als {1.7 * median:.0f} min gilt als Extra")
+    info(f"Typische Folgenlänge: {median:.0f} min ({herkunft}) – kürzer als {0.4 * median:.0f} min gilt als Extra, "
+         f"{1.7 * median:.0f}–{2.6 * median:.0f} min als mögliche Doppelfolge, länger als 'Alle abspielen'")
     log("Dateien und Längen: " + ", ".join(f"{d.parent.name}/{d.name}"
                                             f"={dauer[d]:.1f}" for d in dateien))
     abgleich = Abgleich(referenzen)
@@ -1560,45 +1693,67 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         return ok, f"({werte[0]:.0%}, Abstand {werte[0] - werte[1]:.0%})"
 
     scores, hinweise, quellen = {}, {}, {}
-    phase("lesen")
-    for nr, d in enumerate(dateien, 1):
-        if fortschritt:
-            fortschritt(nr - 1, len(dateien), d.name)
+    doppel_kandidaten = set()   # doppelt lange Dateien: Doppelfolge oder 'Alle abspielen' – wird nach dem Lesen entschieden
+    zu_lesen = []
+    for d in dateien:
         if median and dauer[d] > 1.7 * median and len(dateien) > 2:
-            hinweise[d] = f"übersprungen: {dauer[d]:.0f} min – vermutlich 'Alle abspielen'-Titel"
-            continue
-        if dauer[d] < 0.4 * median:
+            if dauer[d] > 2.6 * median:
+                hinweise[d] = f"übersprungen: {dauer[d]:.0f} min – vermutlich 'Alle abspielen'-Titel"
+                continue
+            doppel_kandidaten.add(d)
+        elif dauer[d] < 0.4 * median:
             hinweise[d] = f"übersprungen: nur {dauer[d]:.0f} min – vermutlich Extra/Trailer"
             continue
-        info(f"[{nr}/{len(dateien)}] {d.name} ({dauer[d]:.0f} min) ...")
+        zu_lesen.append(d)
+
+    n_parallel = anzahl_parallel(cfg)
+    info(f"Lese {len(zu_lesen)} Dateien ({n_parallel} gleichzeitig) ...")
+    phase("lesen")
+
+    def lesen(d):
+        info(f"  lese {d.name} ({dauer[d]:.0f} min{', Doppelfolge?' if d in doppel_kandidaten else ''}) ...")
         log(f"--- {d.name}")
         t0 = time.time()
         try:
-            text, quelle = leser.text_lesen(d, metas[d], ist_eindeutig)
-            zeit[d] = time.time() - t0
+            # Doppelfolge? Dann die ganze Datei lesen – der Anfang zeigt nur die erste Hälfte
+            text, quelle = leser.text_lesen(d, metas[d], ist_eindeutig, nur_ganz=d in doppel_kandidaten)
+            return text, quelle, None, time.time() - t0
         except Exception as e:
-            zeit[d] = time.time() - t0
-            if "gar keine Untertitel" in str(e):
+            log(f"Fehler bei {d.name}: {traceback.format_exc()}")
+            return None, None, e, time.time() - t0
+
+    if fortschritt:
+        fortschritt(0, len(dateien), zu_lesen[0].name if zu_lesen else "")
+    uebersprungen = len(dateien) - len(zu_lesen)
+    gelesen = parallel_ausfuehren(
+        zu_lesen, lesen, n_parallel,
+        fertig=(lambda nr, d: fortschritt(uebersprungen + nr, len(dateien), d.name)) if fortschritt else None)
+
+    for d in zu_lesen:
+        text, quelle, fehler, zeit[d] = gelesen[d]
+        if fehler is not None:
+            if "gar keine Untertitel" in str(fehler):
                 hinweise[d] = "gar keine Untertitel – vermutlich Extra"
-                info("      keine Untertitel – vermutlich Extra")
-                continue
-            hinweise[d] = f"Fehler: {e}"
-            info(f"      Fehler: {e}")
-            log(traceback.format_exc())
+                info(f"      {d.name}: keine Untertitel – vermutlich Extra")
+            else:
+                hinweise[d] = f"Fehler: {fehler}"
+                info(f"      {d.name}: Fehler: {fehler}")
+            doppel_kandidaten.discard(d)
             continue
         if not referenzen:
             continue
         scores[d] = abgleich.bewerte(text)
         quellen[d] = quelle
         best = max(scores[d], key=scores[d].get)
-        info(f"      {quelle}, bester Treffer E{best:02d} ({scores[d][best]:.0%})")
+        info(f"      {d.name}: {quelle}, bester Treffer E{best:02d} ({scores[d][best]:.0%})")
         top = sorted(scores[d].items(), key=lambda x: -x[1])[:3]
-        log("  Top 3: " + ", ".join(f"E{e:02d}={v:.1%}" for e, v in top))
+        log(f"  {d.name} Top 3: " + ", ".join(f"E{e:02d}={v:.1%}" for e, v in top))
     if fortschritt:
         fortschritt(len(dateien), len(dateien), "")
 
     phase("zuordnen")
-    zuordnung = zuordnen(scores)
+    # erst die normal langen Dateien – so kann ein 'Alle abspielen'-Titel keiner echten Folge den Platz wegnehmen
+    zuordnung = zuordnen({d: v for d, v in scores.items() if d not in doppel_kandidaten})
     sicherheit = {}
     for d, ep in list(zuordnung.items()):
         sc = scores[d][ep]
@@ -1609,10 +1764,38 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
             sicherheit[d] = "??"
             if not auch_unsichere:
                 del zuordnung[d]  # unsichere Folge bleibt frei
+
+    # doppelt lange Dateien: Doppelfolge (zwei aufeinanderfolgende, noch freie Folgen), eine lange Folge
+    # (TMDB zählt sie als eine) – oder ein 'Alle abspielen'-Titel, dessen Folgen schon einzeln da sind
+    doppel = {}
+    for d in sorted((d for d in doppel_kandidaten if d in scores), key=lambda d: natuerlich(d.as_posix())):
+        sc = scores[d]
+        belegt = set(zuordnung.values()) | {f for fl in doppel.values() for f in fl}
+        rang = sorted(sc, key=sc.get, reverse=True) + [None, None, None]
+        a, b, c = rang[0], rang[1], rang[2]
+        wert = lambda ep: sc.get(ep, 0) if ep is not None else 0
+        if (a is not None and b is not None and abs(a - b) == 1 and not {a, b} & belegt
+                and wert(b) >= min_score and wert(b) - wert(c) >= min_abstand):
+            erste = min(a, b)
+            zuordnung[d], doppel[d], sicherheit[d] = erste, [erste, erste + 1], "OK"
+            info(f"      {d.name}: Doppelfolge E{erste:02d}+E{erste + 1:02d} ({wert(erste):.0%} / {wert(erste + 1):.0%})")
+        elif (a is not None and a not in belegt and a + 1 in episoden and a + 1 not in referenzen
+              and a + 1 not in belegt and wert(a) >= min_score and wert(a) - wert(b) >= min_abstand):
+            # für die zweite Hälfte gibt es keinen Vergleichs-Untertitel -> vermutlich Doppelfolge, bitte prüfen
+            zuordnung[d], doppel[d], sicherheit[d] = a, [a, a + 1], "AU"
+            info(f"      {d.name}: vermutlich Doppelfolge E{a:02d}+E{a + 1:02d} (für E{a + 1:02d} kein Vergleich)")
+        elif a is not None and a not in belegt and wert(a) >= min_score and wert(a) - wert(b) >= min_abstand:
+            zuordnung[d], sicherheit[d] = a, "OK"   # eine (lange) Folge
+        else:
+            hinweise[d] = f"übersprungen: {dauer[d]:.0f} min – vermutlich 'Alle abspielen'-Titel"
+            info(f"      {d.name}: Folgen schon einzeln vorhanden – vermutlich 'Alle abspielen'-Titel")
+            scores.pop(d, None)
+
     # Ausschluss: genau eine Datei und eine Folge ohne Vergleichs-Untertitel übrig
+    vergeben = set(zuordnung.values()) | {f for fl in doppel.values() for f in fl}
     offen_dateien = [d for d in dateien if d not in zuordnung and d not in hinweise
                      and sicherheit.get(d) != "??"]
-    offen_folgen = [e for e in episoden if e not in zuordnung.values() and e not in referenzen]
+    offen_folgen = [e for e in episoden if e not in vergeben and e not in referenzen]
     if (len(offen_dateien) == 1 and len(offen_folgen) == 1
             and all(s == "OK" for s in sicherheit.values())):
         d, ep = offen_dateien[0], offen_folgen[0]
@@ -1628,9 +1811,12 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         else:
             ep_vorschlag = ep
         wert = sc.get(ep_vorschlag, 0) if ep_vorschlag else 0
-        zweit = max([v for e, v in sc.items() if e != ep_vorschlag] or [0])
+        if d in doppel:   # Doppelfolge: beide Hälften zusammen (jede Hälfte deckt nur ihren Teil des Textes ab)
+            wert = min(1.0, sum(sc.get(f, 0) for f in doppel[d]))
+        andere = [v for e, v in sc.items() if e != ep_vorschlag and e not in doppel.get(d, [])]
+        zweit = max(andere or [0])
         ergebnisse.append({
-            "datei": d, "ep": ep, "vorschlag": ep_vorschlag,
+            "datei": d, "ep": ep, "doppel": doppel.get(d), "vorschlag": ep_vorschlag,
             "status": sicherheit.get(d, "-") if d in zuordnung or sicherheit.get(d) == "??" else "-",
             "score": wert, "abstand": wert - zweit if ep_vorschlag else 0,
             "quelle": quellen.get(d, ""), "hinweis": hinweise.get(d, ""),
@@ -1639,10 +1825,85 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         })
     log("=== Ergebnis ===")
     for e in ergebnisse:
-        ziel = (f"E{e['ep']:02d}" if e["ep"] else "Extra" if ist_extra_vorschlag(e) else "bleibt liegen")
+        ziel = ("+".join(f"E{x:02d}" for x in e["doppel"]) if e["doppel"] else f"E{e['ep']:02d}" if e["ep"]
+                else "Extra" if ist_extra_vorschlag(e) else "bleibt liegen")
         log(f"  {e['datei'].parent.name}/{e['datei'].name}: {e['dauer']:.1f} min -> {ziel} "
             f"[{e['status']}] {e['score']:.0%} {e['hinweis'][:80]}")
     return ergebnisse
+
+
+def ergebnis_aktion(e):
+    """Standard-Auswahl für ein Ergebnis: Folge, Doppelfolge "23-24", Special "sp:5", 'extras' oder None."""
+    if e.get("doppel"):
+        return f"{e['doppel'][0]}-{e['doppel'][-1]}"
+    if e.get("ep"):
+        return e["ep"]
+    if e.get("special"):
+        return f"sp:{e['special']['nr']}"
+    return "extras" if ist_extra_vorschlag(e) else None
+
+
+def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=None):
+    """Vergleicht die Extras eines Scans mit den Specials (Staffel 0) bei TMDB. Treffer bekommen
+    e["special"] = {nr, titel, score}. Nur Extras mit Untertiteln, die nicht 'Alle abspielen' sind.
+    Gibt {nr: titel} aller Specials der Serie zurück (für die Dateinamen)."""
+    if cfg.get("allgemein", "specials_suchen", fallback="ja").strip().lower() not in ("ja", "yes", "1", "true"):
+        return {}
+    kandidaten = [e for e in ergebnisse if ist_extra_vorschlag(e) and "Alle abspielen" not in e["hinweis"]
+                  and "gar keine Untertitel" not in e["hinweis"] and e.get("dauer", 0) >= 1.5]
+    if not kandidaten:
+        return {}
+    try:
+        d = tmdb._get(f"/tv/{tmdb_id}/season/0")
+    except Exception as ex:
+        log(f"Specials: keine Staffel 0 bei TMDB ({ex})")
+        return {}
+    alle = {e["episode_number"]: e.get("name") or f"Special {e['episode_number']}" for e in d.get("episodes", [])}
+    if not alle:
+        return {}
+    # nur Specials mit passender Länge (spart Untertitel-Downloads), höchstens 30
+    laengen = [e["dauer"] for e in kandidaten]
+    passend = {}
+    for e in d.get("episodes", []):
+        rt = e.get("runtime")
+        if not rt or any(0.6 * rt <= l <= 1.5 * rt + 2 for l in laengen):
+            passend[e["episode_number"]] = alle[e["episode_number"]]
+    passend = dict(sorted(passend.items())[:30])
+    if not passend:
+        return alle
+    info(f"\nSpecials: vergleiche {len(kandidaten)} Extras mit {len(passend)} Specials von TMDB ...")
+    referenzen, _ = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, 0, passend)
+    if not referenzen:
+        info("Specials: keine Vergleichs-Untertitel gefunden")
+        return alle
+    abgleich = Abgleich(referenzen)
+    leser = MkvLeser(cfg)
+    min_abstand = cfg.getfloat("allgemein", "min_abstand", fallback=0.05)
+    grenze = cfg.getfloat("allgemein", "schnell_min_score", fallback=0.50)   # strenger als bei Folgen
+
+    def lesen(e):
+        try:
+            meta = leser.untersuchen(e["datei"])
+            text, _ = leser.text_lesen(e["datei"], meta, None)
+            return abgleich.bewerte(text)
+        except Exception as ex:
+            log(f"Specials: {e['datei'].name}: {ex}")
+            return None
+
+    werte = parallel_ausfuehren(list(range(len(kandidaten))), lambda i: lesen(kandidaten[i]), anzahl_parallel(cfg),
+                                fertig=(lambda nr, i: fortschritt(nr, len(kandidaten), kandidaten[i]["datei"].name))
+                                if fortschritt else None)
+    scores = {i: w for i, w in werte.items() if w}
+    treffer = 0
+    for i, ep in zuordnen(scores).items():
+        sc = scores[i]
+        zweit = max([v for x, v in sc.items() if x != ep] or [0])
+        if sc[ep] >= grenze and sc[ep] - zweit >= min_abstand:
+            kandidaten[i]["special"] = {"nr": ep, "titel": alle.get(ep, f"Special {ep}"), "score": sc[ep]}
+            treffer += 1
+            info(f"  {kandidaten[i]['datei'].name} = Special S00E{ep:02d} {alle.get(ep, '')} ({sc[ep]:.0%})")
+    info(f"Specials: {treffer} von {len(kandidaten)} Extras erkannt")
+    return alle
 
 
 # --------------------------------------------------------------------------- #
@@ -1800,19 +2061,19 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
             ok = werte[0] >= schnell_score and werte[0] - werte[1] >= schnell_abstand
             return ok, f"({werte[0]:.0%}, Abstand {werte[0] - werte[1]:.0%})"
 
+        eintraege = []
         for d, folgen in gruppen[s]:
-            if abbrechen():
-                bericht["abgebrochen"] = True
-                break
-            if fortschritt:
-                fortschritt(erledigt, gesamt, relativ(ordner, d))
-            erledigt += 1
             e = _pruef_eintrag(d, s, folgen)
-            st["dateien"].append(e)
             e["nicht_bei_tmdb"] = [f for f in folgen if f not in episoden]
             if not e["nicht_bei_tmdb"]:
                 e["titel_abweichung"] = not titel_passt(d.name[:-len(d.suffix)], [episoden[f] for f in folgen])
-            info(f"[{erledigt}/{gesamt}] {relativ(ordner, d)} ...")
+            eintraege.append(e)
+
+        def lesen(i):
+            """Liest eine Datei (läuft parallel). Ergebnis: Text oder None; Fehler landen im Eintrag."""
+            e = eintraege[i]
+            d, folgen = e["datei"], e["name_folgen"]
+            info(f"  lese {relativ(ordner, d)} ...")
             log(f"--- {relativ(ordner, d)}  (Name: {', '.join(f'E{f:02d}' for f in folgen)})")
             t0 = time.time()
             try:
@@ -1825,19 +2086,36 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
                         e["laenge"] = "kurz"
                 if not abgleich:
                     e.update(status="nicht_pruefbar", ohne_vergleich=True)
-                    continue
+                    return None
                 text, e["quelle"] = leser.text_lesen(d, meta, ist_eindeutig)
+                return text
             except Exception as ex:
                 if "gar keine Untertitel" in str(ex) or "keine lesbare Untertitelspur" in str(ex):
                     e.update(status="nicht_pruefbar", keine_untertitel=True, hinweis=str(ex))
                 else:
                     e.update(status="fehler", hinweis=str(ex))
                     log(traceback.format_exc())
-                info(f"      {ex}")
-                continue
+                info(f"      {d.name}: {ex}")
+                return None
             finally:
                 e["zeit"] = round(time.time() - t0, 2)
 
+        vorher = erledigt
+        gelesen = parallel_ausfuehren(
+            list(range(len(eintraege))), lesen, anzahl_parallel(cfg), abbrechen=abbrechen,
+            fertig=(lambda nr, i: fortschritt(vorher + nr, gesamt, relativ(ordner, eintraege[i]["datei"])))
+            if fortschritt else None)
+        erledigt += len(eintraege)
+        if len(gelesen) < len(eintraege):
+            bericht["abgebrochen"] = True
+
+        for i, e in enumerate(eintraege):
+            if i not in gelesen:
+                continue   # abgebrochen, bevor die Datei dran war
+            st["dateien"].append(e)
+            text, folgen = gelesen[i], e["name_folgen"]
+            if text is None:
+                continue
             sc = abgleich.bewerte(text)
             top = sorted(sc.items(), key=lambda x: -x[1])
             best, best_wert = top[0]
@@ -1865,9 +2143,14 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
                 e.update(status="ok" if ok else "unsicher", abstand=name_wert - andere)
             else:
                 e["status"] = "falsch" if klar_andere else "unsicher"
+            # doppelt lange Datei mit Folge N im Namen, Inhalt N und N+1 -> passt (Doppelfolge)
+            if (e["status"] in ("unsicher", "falsch") and e["laenge"] == "lang" and len(folgen) == 1 and len(top) > 1
+                    and {top[0][0], top[1][0]} == {folgen[0], folgen[0] + 1} and top[1][1] >= min_score):
+                e.update(status="ok", abstand=name_wert - max([v for ep, v in sc.items() if ep not in
+                                                                (folgen[0], folgen[0] + 1)] or [0]))
             if e["status"] == "falsch":
                 e["abstand"] = best_wert - zweit_wert
-            info(f"      {e['status']}: Name E{folgen[0]:02d} ({name_wert:.0%}), "
+            info(f"      {e['datei'].name}: {e['status']}: Name E{folgen[0]:02d} ({name_wert:.0%}), "
                  f"Inhalt am ehesten E{best:02d} ({best_wert:.0%})")
 
         _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen)
@@ -1891,7 +2174,8 @@ def _pruef_eintrag(datei, staffel, folgen, status=None, hinweis=""):
             "hinweis": hinweis, "dauer": 0.0, "zeit": 0.0, "laenge": None, "titel_abweichung": False,
             "nicht_bei_tmdb": [], "ohne_vergleich": False, "keine_untertitel": False, "zaehlung": None,
             "ausnahme": False, "status_vorher": None,
-            "doppelt_mit": [], "vertauscht_mit": None, "inhalt_schon_da": None, "vorschlag": None}
+            "doppelt_mit": [], "vertauscht_mit": None, "inhalt_schon_da": None, "vorschlag": None,
+            "doppel_vorschlag": None}
 
 
 def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen=None):
@@ -1956,6 +2240,13 @@ def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, au
             if naechste in st["fehlend"]:
                 st["fehlend"].remove(naechste)
                 st["in_doppel"][naechste] = rel(e)
+                # Vorschlag: als Doppelfolge benennen (S07E23-E24), dann zählt Jellyfin beide Folgen
+                folgen = [e["name_folgen"][0], naechste]
+                if all(f in episoden for f in folgen) and not e.get("ausnahme"):
+                    ziel = e["datei"].with_name(neuer_name(serienname, s, folgen, [episoden[f] for f in folgen],
+                                                           e["datei"].suffix))
+                    if not ziel.exists():
+                        e.update(vorschlag=relativ(ordner, ziel), doppel_vorschlag=folgen)
     dateien.sort(key=lambda e: (PRUEF_RANG.get(e["status"], 8), e["name_folgen"][0], rel(e)))
 
 
@@ -2253,7 +2544,59 @@ def pruef_bericht_ausgeben(ordner, bericht):
 
 
 def neuer_name(serienname, staffel, ep, titel, endung=".mkv"):
-    return dateiname_sauber(f"{serienname} - S{staffel:02d}E{ep:02d} - {titel}") + endung
+    """ep: Folgennummer oder Liste (Doppelfolge [23, 24] -> "S07E23-E24", so erkennt Jellyfin beide Folgen).
+    titel: Titel oder Liste der Titel (bei Doppelfolgen mit " & " verbunden)."""
+    folgen = list(ep) if isinstance(ep, (list, tuple)) else [ep]
+    titel_liste = list(titel) if isinstance(titel, (list, tuple)) else [titel]
+    nummer = f"S{staffel:02d}E{folgen[0]:02d}" + (f"-E{folgen[-1]:02d}" if len(folgen) > 1 else "")
+    return dateiname_sauber(f"{serienname} - {nummer} - {doppel_titel(titel_liste)}") + endung
+
+
+def doppel_titel(titel):
+    """Titel einer Doppelfolge: "Something Old & Something New" (gleiche Titel nur einmal)."""
+    eindeutig = []
+    for t in titel:
+        if t and t not in eindeutig:
+            eindeutig.append(t)
+    return " & ".join(eindeutig)
+
+
+def aktion_folgen(aktion):
+    """Folgen einer Auswahl: 7 -> [7], "23-24" / [23, 24] -> [23, 24], sonst None (extras, Special, leer)."""
+    if isinstance(aktion, (list, tuple)):
+        return [int(x) for x in aktion]
+    if isinstance(aktion, int):
+        return [aktion]
+    text = str(aktion or "").strip()
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", text)
+    if not m:
+        return None
+    a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+    return list(range(a, b + 1)) if a <= b <= a + 3 else None
+
+
+def special_nummer(aktion):
+    """"sp:5" -> 5 (Special S00E05), sonst None."""
+    m = re.fullmatch(r"sp:(\d+)", str(aktion or ""))
+    return int(m.group(1)) if m else None
+
+
+def _specials_einstellung():
+    try:
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(CONFIG_DATEI, encoding="utf-8")
+        return cfg.get("allgemein", "specials_ordner", fallback="staffel").strip().lower()
+    except Exception:
+        return "staffel"
+
+
+def specials_ordner_relativ(ordner):
+    """Wo Specials hinkommen – relativ zum Staffelordner: neben die Staffel in "Season 00" (Jellyfin-Regel).
+    Ist der Ordner kein Staffelordner (z. B. "Nicht Sortiert/Scrubs"), dann in einen Unterordner "Season 00"."""
+    if _specials_einstellung() not in ("season00", "season 00", "eigener", "0"):
+        return ""          # Standard: Special bleibt im Staffelordner (Jellyfin zeigt es trotzdem unter „Specials“)
+    echt = re.fullmatch(r"(?:season|staffel)\s*\d{1,2}", Path(ordner).name.strip(), re.I)
+    return f"../{SPECIALS_ORDNER}" if echt else SPECIALS_ORDNER
 
 
 def umbenennen_ausfuehren(ordner, plan):
@@ -2382,6 +2725,8 @@ def main():
     uhr.schritt("analysieren")
     ergebnisse = analysieren(cfg, dateien, episoden, referenzen, args.auch_unsichere,
                              laufzeit=getattr(tmdb, "laufzeit", None), phase=uhr.schritt)
+    uhr.schritt("specials")
+    specials = specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse)
     uhr.ende()
     info("Dauer: " + " · ".join(f"{x['key']} {x['dauer']:.1f} s" for x in uhr.als_liste() if x["key"] != "analysieren")
          + f" · gesamt {time.time() - uhr.schritte[0]['start']:.0f} s")
@@ -2396,6 +2741,12 @@ def main():
         d = e["datei"]
         name = relativ(ordner, d)
         if e["ep"] is None:
+            if e.get("special"):
+                ziel = ziel_relativ(ordner, d, f"sp:{e['special']['nr']}", serienname, staffel, episoden,
+                                    specials=specials)
+                info(f"  SP {name:<40} -> {ziel}   ({e['special']['score']:.0%})")
+                plan.append((d, ziel))
+                continue
             if extras and ist_extra_vorschlag(e):
                 ziel = ziel_relativ(ordner, d, "extras", serienname, staffel, episoden,
                                     extra_nr=nummern.get(d), extras_muster=muster)
@@ -2408,12 +2759,12 @@ def main():
                 grund = e["hinweis"] or "keine passende Folge gefunden – bleibt liegen"
             info(f"  ?  {name:<40} {grund}")
             continue
-        neu = ziel_relativ(ordner, d, e["ep"], serienname, staffel, episoden, in_staffelordner)
+        neu = ziel_relativ(ordner, d, ergebnis_aktion(e), serienname, staffel, episoden, in_staffelordner)
         detail = ("(per Ausschluss – keine Vergleichs-Untertitel, bitte kurz prüfen)" if e["status"] == "AU"
                   else f"({e['score']:.0%}, Abstand {e['abstand']:.0%})")
         info(f"  {e['status']} {name:<40} -> {neu}   {detail}")
         plan.append((d, neu))
-    zugeordnet = {e["ep"] for e in ergebnisse if e["ep"]}
+    zugeordnet = {f for e in ergebnisse if e["ep"] for f in (e["doppel"] or [e["ep"]])}
     ohne = [f"E{x:02d}" for x in sorted(episoden) if x not in zugeordnet]
     if ohne:
         info(f"\n  Folgen ohne Datei: {', '.join(ohne)}")

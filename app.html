@@ -105,6 +105,12 @@
   .b-unsicher { background: #3d2a16; color: #f0883e; } .b-aus { background: #2a2d35; color: var(--leise); }
   .b-manuell { background: #173a33; color: var(--info); }
   .b-extra { background: #2b2140; color: #c297ff; }
+  .b-special { background: #1d3340; color: var(--akzent2); }
+  .ws-zeile td { vertical-align: middle; }
+  .ws-status { font-size: 12px; }
+  .cache-zeile { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0;
+                 border-top: 1px solid var(--rand); }
+  .cache-zeile:first-of-type { border-top: 0; }
   label.schalter { display: inline-flex; align-items: center; gap: 6px; color: var(--leise); font-size: 13px; cursor: pointer; margin-right: auto; }
   .unter { margin-top: 4px; font-size: 12px; }
   .genau { display: flex; align-items: center; gap: 8px; min-width: 150px; white-space: nowrap; }
@@ -242,6 +248,7 @@
     <h2><span class="nr">4</span> <span data-i18n="schrittErkennen">Erkennen</span></h2>
     <div class="scanleiste">
       <button class="primaer" id="scan-knopf" onclick="scanStarten()" disabled data-i18n="scanStarten">Scan starten</button>
+      <button id="ws-hinzu" onclick="wsHinzufuegen()" disabled data-i18n="wsHinzu" data-i18n-title="wsHinzuTitel">+ Warteschlange</button>
       <div class="balken"><div id="balken"></div></div>
       <span id="scan-text" class="leise"></span>
       <span id="uhr" class="uhr" title="">⏱ 00:00</span>
@@ -278,6 +285,18 @@
         <button class="primaer" id="umbenennen-knopf" onclick="umbenennen()"></button>
       </div>
     </div>
+  </section>
+
+  <section class="karte versteckt" style="margin-top:16px" id="k-ws">
+    <div class="kopf"><h3 data-i18n="wsTitel">Warteschlange</h3>
+      <div class="zeile">
+        <label class="schalter" data-i18n-title="wsAutoTitel"><input type="checkbox" id="ws-auto"> <span data-i18n="wsAuto"></span></label>
+        <button class="primaer" id="ws-start" onclick="wsStarten()" data-i18n="wsStarten">▶ Starten</button>
+        <button class="versteckt" id="ws-stop" onclick="wsAnhalten()" data-i18n="wsAnhalten">■ Anhalten</button>
+        <button class="klein" onclick="wsEntfernen(null, true)" data-i18n="wsErledigteWeg">Erledigte entfernen</button>
+      </div></div>
+    <div class="leise" style="font-size:12px;margin-bottom:8px" data-i18n="wsText"></div>
+    <table><tbody id="ws-liste"></tbody></table>
   </section>
 </main>
 
@@ -416,7 +435,29 @@ const TEXTE = {
     extras: "Extras", dauer: "Dauer",
     sortierenNach: "Sortieren nach", extrasAusblenden: "Extras ausblenden",
     schrittName: { tmdb: "Folgenliste", untertitel: "Vergleichs-Untertitel", untersuchen: "Dateien untersuchen",
-                   lesen: "Lesen & Texterkennung", zuordnen: "Zuordnen", umbenennen: "Umbenennen", gesamt: "Gesamt" },
+                   lesen: "Lesen & Texterkennung", zuordnen: "Zuordnen", specials: "Specials", umbenennen: "Umbenennen", gesamt: "Gesamt" },
+    optDoppel: (a, b, tt) => `${a}+${b} · Doppelfolge: ${tt}`, optSpecial: (n, tt) => `S00${n} · Special: ${tt}`,
+    bDoppel: " · Doppelfolge", bSpecial: "→ Special", bSpecialTitel: p => `Passt zu einem Special bei TMDB (${p} %)`,
+    wsTitel: "Warteschlange", wsHinzu: "+ Warteschlange", wsHinzuTitel: "Diese Staffel später erkennen lassen – z. B. mehrere Staffeln über Nacht",
+    wsText: "Staffeln werden nacheinander erkannt. Danach „Ansehen“ klicken, kurz prüfen und umbenennen.",
+    wsAuto: "Sichere Treffer gleich umbenennen", wsAutoTitel: "Nur sichere Folgen, Doppelfolgen, Specials und eindeutige Extras – Unsicheres bleibt für dich liegen. Rückgängig geht trotzdem.",
+    wsStarten: "▶ Warteschlange starten", wsAnhalten: "■ Nach dieser Staffel anhalten", wsErledigteWeg: "Erledigte entfernen",
+    wsHinzugefuegt: "Zur Warteschlange hinzugefügt.", wsStatus: { wartet: "wartet", laeuft: "läuft", fertig: "fertig", fehler: "Fehler" },
+    wsZus: z => [`${z.sicher} sicher`, z.pruefen ? `<b style="color:var(--warn)">${z.pruefen} prüfen</b>` : "", z.doppel ? `${z.doppel} Doppelfolge${z.doppel > 1 ? "n" : ""}` : "",
+                 z.specials ? `${z.specials} Special${z.specials > 1 ? "s" : ""}` : "", z.extras ? `${z.extras} Extras` : "", z.liegen ? `${z.liegen} bleiben liegen` : "",
+                 z.umbenannt ? `<span style="color:var(--ok)">${z.umbenannt} schon umbenannt</span>` : "",
+                 z.fehlen && z.fehlen.length ? `<span style="color:var(--warn)">fehlt: ${z.fehlen.map(ep2).join(", ")}</span>` : ""].filter(Boolean).join(" · "),
+    wsAnsehen: "Ansehen", wsEntfernenTitel: "Aus der Warteschlange nehmen", wsDateien: n => `${n} Dateien`,
+    wsNeuScan: "Ergebnis ist nicht mehr im Speicher (Programm neu gestartet) – wird neu gescannt, das geht dank Zwischenspeicher schnell.",
+    wsLaeuftNoch: "Die Warteschlange läuft gerade – bitte warten oder anhalten.",
+    cacheTitel: "Zwischenspeicher", cacheText: "Leeren, wenn etwas falsch erkannt wird: Beim nächsten Scan wird alles neu heruntergeladen bzw. neu gelesen.",
+    cacheSubs: (n, s, g) => `Heruntergeladene Vergleichs-Untertitel: <b>${n}</b> Dateien aus ${s} Serien (${g})`,
+    cacheOcr: (n, g) => `Erkannte Texte aus deinen MKVs (OCR): <b>${n}</b> Dateien (${g})`,
+    cacheSubsLeeren: "Untertitel löschen", cacheOcrLeeren: "Erkannte Texte löschen",
+    cacheFrageSubs: "Alle heruntergeladenen Vergleichs-Untertitel löschen?\n\nSie werden beim nächsten Scan neu geladen – das kostet Downloads bei OpenSubtitles & Co.",
+    cacheFrageOcr: "Alle erkannten Texte löschen?\n\nBeim nächsten Scan wird jede Datei neu gelesen – das dauert länger.",
+    cacheGeleert: n => `${n} Dateien gelöscht.`,
+    pDoppelVorschlag: l => `Doppelfolge – neuer Name ${l} zählt beide Folgen`,
     uhrTitel: "Laufzeit des Scans", umbenanntIn: (n, sek) => `${n} Dateien umbenannt (${sek}).`, sortFolge: "Folge (aufsteigend)", sortDatei: "Datei / Ordner",
     sortGenauAb: "Genauigkeit (niedrigste zuerst)", sortGenauAuf: "Genauigkeit (höchste zuerst)", sortStatus: "Status (Prüfbedarf zuerst)",
     spDatei: "Datei", spFolge: "Folge", spGenau: "Genauigkeit", spStatus: "Status", spNeu: "Neuer Name",
@@ -459,7 +500,10 @@ const TEXTE = {
       gruendlich: "Immer die ganze Datei lesen (langsamer)", folgen_in_staffelordner: "Folgen aus CD-Ordnern in den Staffelordner verschieben",
       extras_verschieben: "Extras in den extras-Ordner verschieben",
       extras_name: "Name für Extras ({staffel} = Staffel, {nr} = laufende Nummer)", player: "Abspielprogramm (leer = Standardprogramm für .mkv)",
-      tesseract: "Pfad zu tesseract.exe", mkvtoolnix_ordner: "Ordner von MKVToolNix", ffmpeg: "Pfad zu ffmpeg (leer = automatisch suchen)" },
+      tesseract: "Pfad zu tesseract.exe", mkvtoolnix_ordner: "Ordner von MKVToolNix", ffmpeg: "Pfad zu ffmpeg (leer = automatisch suchen)",
+      parallel: "Wie viele Dateien gleichzeitig lesen (1–8, Standard 3)", specials_suchen: "Extras mit den Specials (Staffel 0) bei TMDB vergleichen",
+      specials_ordner: "Wohin Specials kommen: staffel = in den Staffelordner, season00 = eigener Ordner „Season 00“",
+      log_max_mb: "Ältere Protokolle aufheben – zusammen höchstens so viele MB (0 = nur das letzte)" },
     verschlWin: "Windows-Datenschutz: nur dein Windows-Konto auf diesem PC kann die Werte lesen. Auf einem anderen PC einfach neu eingeben – die Schlüssel findest du jederzeit über die Links „Schlüssel ansehen“ oben.",
     verschlNichtWin: "Nur unter Windows verfügbar – hier wird im Klartext gespeichert.",
     andererPc: "Die gespeicherten Schlüssel wurden auf einem anderen PC oder unter einem anderen Windows-Konto verschlüsselt und können hier nicht gelesen werden. Bitte neu eingeben und speichern – über „Schlüssel ansehen“ findest du sie auf den Webseiten der Dienste.",
@@ -560,7 +604,29 @@ const TEXTE = {
     extras: "Extras", dauer: "Time",
     sortierenNach: "Sort by", extrasAusblenden: "Hide extras",
     schrittName: { tmdb: "Episode list", untertitel: "Reference subtitles", untersuchen: "Inspect files",
-                   lesen: "Read & OCR", zuordnen: "Match", umbenennen: "Rename", gesamt: "Total" },
+                   lesen: "Read & OCR", zuordnen: "Match", specials: "Specials", umbenennen: "Rename", gesamt: "Total" },
+    optDoppel: (a, b, tt) => `${a}+${b} · double episode: ${tt}`, optSpecial: (n, tt) => `S00${n} · special: ${tt}`,
+    bDoppel: " · double episode", bSpecial: "→ Special", bSpecialTitel: p => `Matches a special on TMDB (${p} %)`,
+    wsTitel: "Queue", wsHinzu: "+ Queue", wsHinzuTitel: "Detect this season later – e.g. several seasons overnight",
+    wsText: "Seasons are detected one after another. Then click “View”, check briefly and rename.",
+    wsAuto: "Rename safe matches right away", wsAutoTitel: "Only reliable episodes, double episodes, specials and clear extras – anything uncertain is left for you. Undo still works.",
+    wsStarten: "▶ Start queue", wsAnhalten: "■ Stop after this season", wsErledigteWeg: "Remove finished",
+    wsHinzugefuegt: "Added to the queue.", wsStatus: { wartet: "waiting", laeuft: "running", fertig: "done", fehler: "error" },
+    wsZus: z => [`${z.sicher} reliable`, z.pruefen ? `<b style="color:var(--warn)">${z.pruefen} to check</b>` : "", z.doppel ? `${z.doppel} double episode${z.doppel > 1 ? "s" : ""}` : "",
+                 z.specials ? `${z.specials} special${z.specials > 1 ? "s" : ""}` : "", z.extras ? `${z.extras} extras` : "", z.liegen ? `${z.liegen} left alone` : "",
+                 z.umbenannt ? `<span style="color:var(--ok)">${z.umbenannt} already renamed</span>` : "",
+                 z.fehlen && z.fehlen.length ? `<span style="color:var(--warn)">missing: ${z.fehlen.map(ep2).join(", ")}</span>` : ""].filter(Boolean).join(" · "),
+    wsAnsehen: "View", wsEntfernenTitel: "Remove from the queue", wsDateien: n => `${n} files`,
+    wsNeuScan: "The result is no longer in memory (app restarted) – scanning again, which is quick thanks to the cache.",
+    wsLaeuftNoch: "The queue is running – please wait or stop it.",
+    cacheTitel: "Cache", cacheText: "Clear it if something is detected wrongly: the next scan downloads or reads everything again.",
+    cacheSubs: (n, s, g) => `Downloaded reference subtitles: <b>${n}</b> files from ${s} series (${g})`,
+    cacheOcr: (n, g) => `Recognised text from your MKVs (OCR): <b>${n}</b> files (${g})`,
+    cacheSubsLeeren: "Delete subtitles", cacheOcrLeeren: "Delete recognised text",
+    cacheFrageSubs: "Delete all downloaded reference subtitles?\n\nThey will be downloaded again on the next scan – this uses downloads at OpenSubtitles & co.",
+    cacheFrageOcr: "Delete all recognised text?\n\nThe next scan reads every file again – this takes longer.",
+    cacheGeleert: n => `${n} files deleted.`,
+    pDoppelVorschlag: l => `double episode – new name ${l} counts both episodes`,
     uhrTitel: "Scan time", umbenanntIn: (n, sek) => `${n} files renamed (${sek}).`, sortFolge: "Episode (ascending)", sortDatei: "File / folder",
     sortGenauAb: "Match (lowest first)", sortGenauAuf: "Match (highest first)", sortStatus: "Status (needs checking first)",
     spDatei: "File", spFolge: "Episode", spGenau: "Match", spStatus: "Status", spNeu: "New name",
@@ -601,7 +667,10 @@ const TEXTE = {
       gruendlich: "Always read the whole file (slower)", folgen_in_staffelordner: "Move episodes from CD folders into the season folder",
       extras_verschieben: "Move extras into the extras folder",
       extras_name: "Name for extras ({staffel} = season, {nr} = running number)", player: "Video player (empty = default app for .mkv)",
-      tesseract: "Path to tesseract.exe", mkvtoolnix_ordner: "MKVToolNix folder", ffmpeg: "Path to ffmpeg (empty = find automatically)" },
+      tesseract: "Path to tesseract.exe", mkvtoolnix_ordner: "MKVToolNix folder", ffmpeg: "Path to ffmpeg (empty = find automatically)",
+      parallel: "How many files to read at the same time (1–8, default 3)", specials_suchen: "Compare extras with the specials (season 0) on TMDB",
+      specials_ordner: "Where specials go: staffel = into the season folder, season00 = own “Season 00” folder",
+      log_max_mb: "Keep older logs – at most this many MB in total (0 = only the last one)" },
     verschlWin: "Windows data protection: only your Windows account on this PC can read the values. On another PC simply enter them again – you can always look up your keys via the “View key” links above.",
     verschlNichtWin: "Only available on Windows – stored as plain text here.",
     andererPc: "The stored keys were encrypted on another PC or under another Windows account and cannot be read here. Please enter them again and save – use “View key” to find them on the services' websites.",
@@ -678,7 +747,7 @@ const TEXTE = {
     pRefs: (r, n) => `reference subtitles ${r}/${n}`,
   },
 };
-const VERSION = "1.8";   // muss zu VERSION in series_renamer.py passen
+const VERSION = "1.9";   // muss zu VERSION in series_renamer.py passen
 let SPRACHE = "de";
 try { SPRACHE = localStorage.getItem("sprache") || "de"; } catch (e) {}   // Standard: Deutsch
 function t(schluessel, ...args) {
@@ -702,7 +771,7 @@ function spracheSetzen(sp) {
   if (S.staffel != null) staffelAnzeigen(); else staffelHinweis();
   if (S.ordnerInfo) zeigeOrdner(S.ordnerInfo);
   if (S.ergebnisse.length) { neuZeichnen(); }
-  uhrZeichnen();
+  uhrZeichnen(); wsZeichnen();
   if (!$("s-einstellungen").classList.contains("versteckt")) einstellungenLaden();
   if (!$("s-setup").classList.contains("versteckt")) setupLaden();
   if (!S.poll && !S.ergebnisse.length) pruefeBereit();
@@ -715,6 +784,14 @@ function spracheSetzen(sp) {
 // =====================================================================================
 const S = { serie: null, staffel: null, folgen: {}, laufzeit: null, ordner: null, ordnerInfo: null, dateienAnzahl: 0,
             ergebnisse: [], wahl: {}, staffelVorschlag: null, poll: null, scanStatus: null };
+const WS = { daten: null, poll: null };   // Warteschlange
+// Auswahl in der Tabelle: Zahl (Folge), "23-24" (Doppelfolge), "sp:5" (Special), "extras" oder null
+function wahlFolgen(w) {
+  if (typeof w === "number") return [w];
+  const m = /^(\d+)-(\d+)$/.exec(w || ""); if (!m) return [];
+  const l = []; for (let f = +m[1]; f <= +m[2]; f++) l.push(f); return l;
+}
+const wahlSpecial = w => { const m = /^sp:(\d+)$/.exec(w || ""); return m ? +m[1] : null; };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ep2 = n => "E" + String(n).padStart(2, "0");
@@ -899,7 +976,9 @@ function vergleicheAnzahl() {
 }
 function pruefeBereit(textAuch = true) {
   const ok = S.serie && S.staffel != null && S.ordner;
-  $("scan-knopf").disabled = !ok || !!S.poll;
+  const wsLaeuft = !!(WS.daten && WS.daten.laeuft);
+  $("scan-knopf").disabled = !ok || !!S.poll || wsLaeuft;
+  $("ws-hinzu").disabled = !ok;
   if (!textAuch || S.poll) return;
   if (S.scanStatus && S.scanStatus.fertig && S.ergebnisse.length) { $("scan-text").textContent = t("fertigIn", Math.round(S.scanStatus.dauer)); return; }
   $("scan-text").textContent = ok ? t("bereitText", S.serie.name, S.staffel, S.dateienAnzahl) : t("bereitWaehlen");
@@ -947,10 +1026,10 @@ async function status() {
   if (s.laeuft) return;
   clearInterval(S.poll); S.poll = null; pruefeBereit(false); kontingent(); uhrZeichnen();
   if (s.fehler) { $("log-box").open = true; toast(s.fehler, true); }
-  if (s.fertig) { S.scanStatus = s; S.extrasMuster = s.extras_muster; S.extrasStart = s.extras_start || 1; $("scan-knopf").textContent = t("neuScannen"); $("scan-knopf").dataset.i18n = "neuScannen"; zeigeErgebnis(s.ergebnisse); }
+  if (s.fertig) { S.scanStatus = s; S.extrasMuster = s.extras_muster; S.extrasStart = s.extras_start || 1; S.specialsOrdner = s.specials_ordner; $("scan-knopf").textContent = t("neuScannen"); $("scan-knopf").dataset.i18n = "neuScannen"; zeigeErgebnis(s.ergebnisse); }
 }
 
-const standardWahl = e => e.ep != null ? e.ep : (e.extra_vorschlag ? "extras" : null);
+const standardWahl = e => e.aktion !== undefined ? e.aktion : e.ep != null ? e.ep : (e.extra_vorschlag ? "extras" : null);
 function extrasNummern() {       // gleiche Nummerierung wie beim Umbenennen im Python-Kern
   const neu = S.ergebnisse.map(e => e.datei)
     .filter(d => S.wahl[d] === "extras" && !d.toLowerCase().startsWith("extras/")).sort(natuerlich);
@@ -964,8 +1043,16 @@ function zielPfad(datei, wahl) {
     const neu = nr ? sauber((S.extrasMuster || "Staffel {staffel} - Extras {nr}").replace("{staffel}", S.staffel).replace("{nr}", zwei(nr))) + endung : name;
     return ["extras", ...teile, neu].join("/");
   }
-  const f = S.folgen[wahl]; if (!f) return "";
-  const neu = sauber(`${S.serie.name} - ${st2(S.staffel)}${ep2(wahl)} - ${f.titel}`) + ".mkv";
+  const endung = (name.match(/\.[^.]+$/) || [".mkv"])[0];
+  const sp = wahlSpecial(wahl);
+  if (sp != null) {
+    const e = S.ergebnisse.find(x => x.datei === datei), tt = e && e.special && e.special.nr === sp ? e.special.titel : `Special ${sp}`;
+    return (S.specialsOrdner ? S.specialsOrdner + "/" : "") + sauber(`${S.serie.name} - S00${ep2(sp)} - ${tt}`) + endung;
+  }
+  const folgen = wahlFolgen(wahl); if (!folgen.length || folgen.some(x => !S.folgen[x])) return "";
+  const nummer = st2(S.staffel) + ep2(folgen[0]) + (folgen.length > 1 ? "-" + ep2(folgen[folgen.length - 1]) : "");
+  const titel = [...new Set(folgen.map(x => S.folgen[x].titel))].join(" & ");
+  const neu = sauber(`${S.serie.name} - ${nummer} - ${titel}`) + endung;
   return $("instaffel").checked ? neu : [...teile, neu].join("/");
 }
 function zeigeErgebnis(liste) {
@@ -982,8 +1069,14 @@ function neuZeichnen() {
   aktualisieren(); $("sortierung").value = sortierung; sortieren();
 }
 function zeileHtml(e, i) {
-  const optionen = [`<option value="">${t("nichtAnfassen")}</option>`, `<option value="extras">${t("zuExtras")}</option>`].concat(
-    Object.values(S.folgen).map(f => `<option value="${f.nr}">${ep2(f.nr)} · ${esc(f.titel)}</option>`)).join("");
+  const folgen = Object.values(S.folgen);
+  // Doppelfolgen nur bei langen Dateien anbieten (sonst wird die Liste unnötig lang)
+  const lang = e.doppel || (S.laufzeit && e.dauer > 1.5 * S.laufzeit);
+  const doppel = lang ? folgen.filter(f => S.folgen[f.nr + 1]).map(f => `<option value="${f.nr}-${f.nr + 1}">${esc(t("optDoppel", ep2(f.nr), ep2(f.nr + 1),
+    [...new Set([f.titel, S.folgen[f.nr + 1].titel])].join(" & ")))}</option>`) : [];
+  const special = e.special ? [`<option value="sp:${e.special.nr}">${esc(t("optSpecial", ep2(e.special.nr), e.special.titel))}</option>`] : [];
+  const optionen = [`<option value="">${t("nichtAnfassen")}</option>`, `<option value="extras">${t("zuExtras")}</option>`, ...special].concat(
+    folgen.map(f => `<option value="${f.nr}">${ep2(f.nr)} · ${esc(f.titel)}</option>`), doppel).join("");
   return `<tr id="z${i}">
     <td class="datei"><span class="dateiname">${esc(e.datei)}</span><br><span class="leise">${e.dauer ? Math.round(e.dauer) + " min" : ""} ${esc(quelleText(e.quelle))}${e.zeit >= 0.05 ? ` · ⏱ ${sekText(e.zeit)}` : ""}</span></td>
     <td><select onchange="wahlGeaendert(${i}, this.value)">${optionen}</select></td>
@@ -994,23 +1087,29 @@ function zeileHtml(e, i) {
   </tr>`;
 }
 function wahlGeaendert(i, wert) {
-  S.wahl[S.ergebnisse[i].datei] = wert === "extras" ? "extras" : wert ? parseInt(wert) : null;
+  S.wahl[S.ergebnisse[i].datei] = !wert ? null : /^\d+$/.test(wert) ? parseInt(wert) : wert;
   aktualisieren();
 }
 function aktualisieren() {
   extrasNummern();
   const zaehler = {};
-  Object.values(S.wahl).forEach(w => { if (typeof w === "number") zaehler[w] = (zaehler[w] || 0) + 1; });
+  Object.values(S.wahl).forEach(w => {
+    wahlFolgen(w).forEach(f => zaehler[f] = (zaehler[f] || 0) + 1);
+    const sp = wahlSpecial(w); if (sp != null) zaehler["sp" + sp] = (zaehler["sp" + sp] || 0) + 1;
+  });
   let sicher = 0, summe = 0, anzahlWerte = 0, doppelt = false, umzubenennen = 0, extras = 0;
   S.ergebnisse.forEach((e, i) => {
     const z = $("z" + i); if (!z) return;
-    const wahl = S.wahl[e.datei], istExtra = wahl === "extras", ep = istExtra ? null : wahl;
-    const sel = z.querySelector("select"); sel.value = wahl || "";
-    const istDoppelt = !!ep && zaehler[ep] > 1;
+    const wahl = S.wahl[e.datei], istExtra = wahl === "extras", sp = wahlSpecial(wahl);
+    const wf = wahlFolgen(wahl), ep = wf.length ? wf[0] : null;
+    const sel = z.querySelector("select"); sel.value = wahl == null ? "" : String(wahl);
+    const istDoppelt = wf.some(f => zaehler[f] > 1) || (sp != null && zaehler["sp" + sp] > 1);
     sel.classList.toggle("doppelt", istDoppelt); if (istDoppelt) doppelt = true;
-    const manuell = wahl !== standardWahl(e);
+    const manuell = String(wahl) !== String(standardWahl(e));
     const top = Object.fromEntries(e.top || []);
-    const wert = !ep || (e.status === "AU" && !manuell) ? null : top[ep] !== undefined ? top[ep] : (ep === e.vorschlag ? e.score : null);
+    const wert = !ep || (e.status === "AU" && !manuell) ? null
+      : wf.length > 1 ? (manuell ? null : e.score)          // Doppelfolge: beide Hälften zusammen
+      : top[ep] !== undefined ? top[ep] : (ep === e.vorschlag ? e.score : null);
     const farbe = wert == null ? "var(--leise)" : wert >= .5 ? "var(--ok)" : wert >= .25 ? "var(--warn)" : "var(--schlecht)";
     z.querySelector(".genau-zelle").innerHTML = wert == null
       ? `<span class="leise">${!ep && e.status === "??" ? t("vorschlagProzent", Math.round(e.score * 100))
@@ -1020,9 +1119,10 @@ function aktualisieren() {
     const hinweis = e.hinweis_art ? t("hinweisArt")[e.hinweis_art] : t("bNichtErkannt");
     let badge;
     if (istExtra) badge = `<span class="badge b-extra" title="${esc(e.hinweis)}">${t("bExtra")}${manuell ? t("bVonDir") : ""}</span>`;
+    else if (sp != null) badge = `<span class="badge b-special" title="${e.special ? t("bSpecialTitel", Math.round(e.special.score * 100)) : ""}">${t("bSpecial")}${manuell ? t("bVonDir") : ""}</span>`;
     else if (manuell) badge = `<span class="badge b-manuell">${t("bGeaendert")}</span>`;
-    else if (e.status === "OK") badge = `<span class="badge b-OK">${t("bSicher")}</span>`;
-    else if (e.status === "AU") badge = `<span class="badge b-AU" title="${t("bAusschlussTitel")}">${t("bAusschluss")}</span>`;
+    else if (e.status === "OK") badge = `<span class="badge b-OK">${t("bSicher")}${wf.length > 1 ? t("bDoppel") : ""}</span>`;
+    else if (e.status === "AU") badge = `<span class="badge b-AU" title="${t("bAusschlussTitel")}">${t("bAusschluss")}${wf.length > 1 ? t("bDoppel") : ""}</span>`;
     else if (e.status === "??") badge = `<span class="badge b-unsicher">${t("bUnsicher")}${e.vorschlag ? t("bVorschlag", ep2(e.vorschlag)) : ""}</span>`;
     else badge = `<span class="badge b-aus" title="${esc(e.hinweis)}">${esc(hinweis)}</span>`;
     z.querySelector(".status-zelle").innerHTML = badge;
@@ -1058,9 +1158,10 @@ function sortieren() {
   if (!S.ergebnisse.length) return;
   const E = S.ergebnisse, art = $("sortierung").value;
   const rang = { "??": 0, "AU": 1, "OK": 2, "-": 3 };
-  const genau = e => { const w = S.wahl[e.datei], top = Object.fromEntries(e.top || []);
-                       return typeof w === "number" && top[w] !== undefined ? top[w] : (w === "extras" ? 2 : -1); };
-  const folge = e => { const w = S.wahl[e.datei]; return typeof w === "number" ? w : w === "extras" ? 1e4 : 2e4; };
+  const genau = e => { const w = wahlFolgen(S.wahl[e.datei])[0], top = Object.fromEntries(e.top || []);
+                       return w != null && top[w] !== undefined ? top[w] : (S.wahl[e.datei] === "extras" ? 2 : -1); };
+  const folge = e => { const w = S.wahl[e.datei], f = wahlFolgen(w)[0];
+                       return f != null ? f : wahlSpecial(w) != null ? 5e3 + wahlSpecial(w) : w === "extras" ? 1e4 : 2e4; };
   const nat = (a, b) => a.datei.localeCompare(b.datei, "de", { numeric: true });
   const vgl = {
     folge: (a, b) => folge(E[a]) - folge(E[b]) || nat(E[a], E[b]),
@@ -1139,7 +1240,8 @@ const DIENSTE = [
   { id: "gestdown", name: "Gestdown", link: "https://www.gestdown.info/", felder: [] },
 ];
 const ALLGEMEIN = [["verschluesseln", "schalter"], ["sprache"], ["titel_sprache"], ["schnell_minuten"], ["gruendlich", "schalter"],
-  ["folgen_in_staffelordner", "schalter"], ["extras_verschieben", "schalter"], ["extras_name"], ["player"], ["tesseract"], ["mkvtoolnix_ordner"], ["ffmpeg"]];
+  ["folgen_in_staffelordner", "schalter"], ["extras_verschieben", "schalter"], ["extras_name"], ["specials_suchen", "schalter"], ["specials_ordner"], ["parallel"],
+  ["player"], ["tesseract"], ["mkvtoolnix_ordner"], ["ffmpeg"], ["log_max_mb"]];
 let EINST = null;
 
 function feldLabel(dienst, feld) {
@@ -1186,8 +1288,26 @@ async function einstellungenLaden() {
           ${ja(x.wert) ? "checked" : ""}><label for="a-${feld}">${allgemein[feld]}</label></div>`
           + (feld === "verschluesseln" ? `<div class="hilfe">${EINST.windows ? t("verschlWin") : t("verschlNichtWin")}</div>` : "");
       return `<div class="feld"><label>${allgemein[feld]}</label><input type="text" data-ab="allgemein" data-feld="${feld}" value="${esc(x.wert)}"></div>`;
-    }).join("") + `</section>`;
+    }).join("") + `</section>`
+    + `<section class="karte"><div class="kopf"><h3>${t("cacheTitel")}</h3></div>
+         <div class="leise" style="margin-bottom:10px">${t("cacheText")}</div><div id="e-cache" class="leise">…</div></section>`;
   $("e-gespeichert").textContent = "";
+  cacheLaden();
+}
+async function cacheLaden() {
+  let c; try { c = await api("/api/cache"); } catch (e) { return; }
+  const el = $("e-cache"); if (!el) return;
+  el.classList.remove("leise");
+  const g = b => !b ? "0 KB" : b < 1e6 ? Math.max(1, Math.round(b / 1e3)) + " KB" : groesseText(b);
+  el.innerHTML = `<div class="cache-zeile"><span>${t("cacheSubs", c.subs.anzahl, c.subs.serien, g(c.subs.bytes))}</span>
+      <button class="klein" ${c.subs.anzahl ? "" : "disabled"} onclick="cacheLeeren('subs')">🗑 ${t("cacheSubsLeeren")}</button></div>
+    <div class="cache-zeile"><span>${t("cacheOcr", c.ocr.anzahl, g(c.ocr.bytes))}</span>
+      <button class="klein" ${c.ocr.anzahl ? "" : "disabled"} onclick="cacheLeeren('ocr')">🗑 ${t("cacheOcrLeeren")}</button></div>`;
+}
+async function cacheLeeren(art) {
+  if (!confirm(t(art === "subs" ? "cacheFrageSubs" : "cacheFrageOcr"))) return;
+  try { const r = await api("/api/cache_leeren", { art }); toast(t("cacheGeleert", r.anzahl)); cacheLaden(); }
+  catch (e) { toast(e.message, true); }
 }
 function formularWerte() {
   const werte = {};
@@ -1393,7 +1513,7 @@ function pInhaltHtml(e) {
   const balken = (v, farbe) => `<div class="genau"><div class="mini"><div style="width:${pr(v)}%;background:${farbe}"></div></div><b style="color:${farbe}">${pr(v)} %</b></div>`;
   const amEhesten = e.ist ? `<div class="notiz">${t("pAmEhesten", ep2(e.ist), esc(e.ist_titel || ""), pr(e.score_ist))}</div>` : "";
   switch (e.korrigiert ? "korrigiert" : e.status) {
-    case "korrigiert": return `<span style="color:var(--ok)">✓ ${ep2(e.ist)} · ${esc(e.ist_titel || "")}</span>`;
+    case "korrigiert": return `<span style="color:var(--ok)">✓ ${e.name_folgen && e.name_folgen.length > 1 ? epListe(e.name_folgen) : ep2(e.ist) + " · " + esc(e.ist_titel || "")}</span>`;
     case "ok": return e.ausnahme ? `<span class="leise">${t("pVorher", t({ falsch: "sFalsch", unsicher: "sUnsicher", doppelt: "sDoppelt",
         unbekannt: "sUnbekannt", nicht_pruefbar: "sNichtPruefbar", fehler: "sFehler", zaehlung: "sZaehlung" }[e.status_vorher] || "sFehler"))}</span>`
       : balken(e.score_name, "var(--ok)");
@@ -1415,7 +1535,8 @@ function pNotizen(e) {
   if (e.vertauscht_mit) n.push(t("pVertauscht", esc(e.vertauscht_mit.split("/").pop())));
   if (e.inhalt_schon_da) n.push(t("pSchonDa", esc(e.inhalt_schon_da.split("/").pop())));
   if (e.doppelt_mit && e.doppelt_mit.length) n.push(t("pDoppeltMit", esc(e.doppelt_mit.map(d => d.split("/").pop()).join(", "))));
-  if (e.laenge) n.push(t(e.laenge === "lang" ? "pLang" : "pKurz"));
+  if (e.doppel_vorschlag) n.push(t("pDoppelVorschlag", epListe(e.doppel_vorschlag)));
+  else if (e.laenge) n.push(t(e.laenge === "lang" ? "pLang" : "pKurz"));
   if (e.titel_abweichung && $("p-titel").checked) n.push(t("pTitelTmdb", esc(e.name_titel.join(" / "))));
   return n.length ? `<div class="notiz warn">${n.join(" · ")}</div>` : "";
 }
@@ -1454,7 +1575,7 @@ function pZeichnen() {
   let html = b.abgebrochen ? `<div class="hinweis warn">${t("pAbgebrochen")}</div>` : "";
   if (!nFalsch && !nRest && !nFehlt && !b.staffeln.some(st => st.fehler)) html += `<div class="alles-gut">${t("pAllesGut")}</div>`;
   b.staffeln.forEach(st => {
-    const sichtbar = st.dateien.filter(e => alle || (!passt(e)) || e.korrigiert
+    const sichtbar = st.dateien.filter(e => alle || (!passt(e)) || e.korrigiert || (e.vorschlag && !e.aussortiert)
                                          || (titel && (e.titel_abweichung || e.status === "zaehlung")));
     if (!sichtbar.length && !st.fehlend.length && !st.fehler) return;
     const ok = st.dateien.filter(passt).length;
@@ -1741,7 +1862,7 @@ async function beenden() {
   document.body.innerHTML = `<main><h2>${t("beendet")}</h2><p class="leise">${t("beendetText")}</p></main>`;
 }
 (async () => {
-  texteAnwenden(); pruefeBereit(); aktualisierenKnopf();
+  texteAnwenden(); pruefeBereit(); aktualisierenKnopf(); wsLaden();
   kontingent(); setInterval(kontingent, 15000);
   try {
     const st = await api("/api/start");
@@ -1762,6 +1883,74 @@ async function beenden() {
   } catch (e) {}
   $("suche").focus();
 })();
+// =====================================================================================
+//  Warteschlange
+// =====================================================================================
+async function wsLaden() {
+  try { WS.daten = await api("/api/warteschlange"); } catch (e) { return; }
+  wsZeichnen();
+  if (WS.daten.laeuft && !WS.poll) WS.poll = setInterval(wsLaden, 1500);
+  if (!WS.daten.laeuft && WS.poll) { clearInterval(WS.poll); WS.poll = null; kontingent(); }
+  pruefeBereit(false);
+}
+function wsZeichnen() {
+  const d = WS.daten, liste = d ? d.liste : [];
+  $("k-ws").classList.toggle("versteckt", !liste.length);
+  if (!liste.length) return;
+  if (document.activeElement !== $("ws-auto")) $("ws-auto").checked = d.auto;
+  $("ws-auto").disabled = d.laeuft;
+  $("ws-start").disabled = d.laeuft || !liste.some(x => x.status === "wartet");
+  $("ws-stop").classList.toggle("versteckt", !d.laeuft); $("ws-stop").disabled = d.anhalten;
+  const farbe = { wartet: "var(--leise)", laeuft: "var(--akzent2)", fertig: "var(--ok)", fehler: "var(--schlecht)" };
+  $("ws-liste").innerHTML = liste.map(x => {
+    let info = "";
+    if (x.status === "laeuft" && d.aktuell) info = esc(d.aktuell.schritt || "") + (d.aktuell.n ? ` (${d.aktuell.i}/${d.aktuell.n})` : "");
+    else if (x.status === "fertig" && x.zusammenfassung) info = t("wsZus", x.zusammenfassung) + (x.dauer ? ` · ⏱ ${sekText(x.dauer)}` : "");
+    else if (x.status === "fehler") info = `<span style="color:var(--schlecht)">${esc(x.fehler || "")}</span>`;
+    else info = `<span class="leise">${t("wsDateien", x.dateien || 0)}</span>`;
+    return `<tr class="ws-zeile">
+      <td><b>${esc(x.serie)}</b> · ${x.staffel === 0 ? t("specials") : t("staffelN", x.staffel)}<br><span class="leise" style="font-size:12px">${esc(x.ordner)}</span></td>
+      <td class="ws-status"><span class="badge" style="color:${farbe[x.status]};border:1px solid ${farbe[x.status]}">${t("wsStatus")[x.status] || x.status}</span><div style="margin-top:4px">${info}</div></td>
+      <td style="text-align:right;white-space:nowrap">
+        ${x.status === "fertig" ? `<button class="klein blau" onclick="wsOeffnen('${x.id}')">${t("wsAnsehen")}</button>` : ""}
+        ${x.status !== "laeuft" ? `<button class="klein" title="${t("wsEntfernenTitel")}" onclick="wsEntfernen('${x.id}')">✕</button>` : ""}</td></tr>`;
+  }).join("");
+}
+async function wsHinzufuegen() {
+  try {
+    WS.daten = await api("/api/ws_hinzufuegen", { id: S.serie.id, serie: S.serie.name, staffel: S.staffel, ordner: S.ordner });
+    wsZeichnen(); toast(t("wsHinzugefuegt"));
+  } catch (e) { toast(e.message, true); }
+}
+async function wsStarten() {
+  try { WS.daten = await api("/api/ws_starten", { auto: $("ws-auto").checked }); wsLaden(); } catch (e) { toast(e.message, true); }
+}
+async function wsAnhalten() {
+  try { WS.daten = await api("/api/ws_anhalten", {}); wsZeichnen(); } catch (e) { toast(e.message, true); }
+}
+async function wsEntfernen(wid, erledigte = false) {
+  try { WS.daten = await api("/api/ws_entfernen", { wid, erledigte }); wsZeichnen(); } catch (e) { toast(e.message, true); }
+}
+async function wsOeffnen(wid) {
+  const x = (WS.daten ? WS.daten.liste : []).find(y => y.id === wid); if (!x) return;
+  if (WS.daten.laeuft) { toast(t("wsLaeuftNoch"), true); return; }
+  try {
+    seite("umbenennen");
+    await ordnerLaden(x.ordner);
+    await serieWaehlen(x.tmdb_id);
+    await staffelWaehlen(x.staffel);
+    if (S.ordner !== x.ordner) await ordnerLaden(x.ordner);
+    const r = await api("/api/ws_oeffnen", { wid });
+    if (r.neu_scannen) { toast(t("wsNeuScan")); pruefeBereit(); scanStarten(); }
+    else {
+      S.scanStatus = r; S.extrasMuster = r.extras_muster; S.extrasStart = r.extras_start || 1; S.specialsOrdner = r.specials_ordner;
+      $("scan-knopf").textContent = t("neuScannen"); $("scan-knopf").dataset.i18n = "neuScannen";
+      zeigeErgebnis(r.ergebnisse); pruefeBereit();
+    }
+    $("k-scan").scrollIntoView({ behavior: "smooth" });
+  } catch (e) { toast(e.message, true); }
+}
+
 function pLetzteSerie() { if (PR.letzte) pSerieWaehlen({ id: PR.letzte.id, name: PR.letzte.name }); }
 function aktualisierenKnopf() { $("umbenennen-knopf").textContent = t("alleUmbenennen"); }
 </script>

@@ -1,0 +1,73 @@
+# Baut RipNamer.exe (Windows) und hängt sie an das GitHub-Release.
+# Builds RipNamer.exe (Windows) and attaches it to the GitHub release.
+#
+# Läuft automatisch, wenn ein Tag wie "v1.9" gepusht bzw. ein Release mit so einem Tag erstellt wird.
+# Von Hand: GitHub → Actions → "Build Windows EXE" → "Run workflow" (die EXE liegt dann unter "Artifacts").
+
+name: Build Windows EXE
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build RipNamer.exe
+        run: >
+          pyinstaller --noconfirm --clean --onefile --name RipNamer
+          --icon assets/favicon.ico
+          --add-data "app.html;."
+          --add-data "assets;assets"
+          --hidden-import series_renamer
+          app.py
+
+      - name: Smoke test (EXE starts and answers)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/RipNamer.exe -ArgumentList "--ohne-browser" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-WebRequest -Uri http://127.0.0.1:8765/api/start -UseBasicParsing; $ok = $r.StatusCode -eq 200 } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw "RipNamer.exe did not start" }
+          Write-Host $r.Content
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "RipNamer-${{ github.ref_name }}-windows"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item dist/RipNamer.exe $name/
+          Copy-Item README.md, README.de.md, CHANGELOG.md, CHANGELOG.de.md, LICENSE $name/
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RipNamer-windows
+          path: ${{ env.ZIP }}
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}

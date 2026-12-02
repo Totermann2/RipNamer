@@ -31,7 +31,13 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Check sorted series** (*Check* tab) – reads all seasons of an already sorted series and only reports what doesn't match: "S03E04 is actually episode 6", swapped or duplicate episodes, missing episodes, episode numbers that don't exist on TMDB. Wrong names can be fixed with one click
 - **Stopwatch** – live scan time plus the duration of every step (episode list, reference subtitles, inspecting files, reading & OCR, matching, renaming) and the read time per file
 - **Browser-based UI in German and English** (starts in German, switch top right), settings page with connection tests, setup page that checks all required programs
-- **Portable** – everything (settings, cache, log) lives in the program folder. Delete the folder and it's gone completely
+- **Double episodes** – a double-length file that contains two episodes is named `S07E23-E24 - Title A & Title B.mkv`, so Jellyfin counts both. "Play all" titles whose episodes already exist separately still go to the extras. The *Check* tab suggests the same name for already sorted double episodes
+- **Specials** – extras are compared with the specials (season 0) on TMDB; matches are named `S00E05 - Title.mkv` and stay in the season folder they belong to (Jellyfin still lists them under "Specials"); with `specials_ordner = season00` they go into a `Season 00` folder instead
+- **Queue** – add several seasons and let them run one after another (e.g. overnight). Optionally renames all safe matches right away, so only uncertain files are left for you
+- **Faster** – several files are read at the same time (setting `parallel`, default 3)
+- **Clear cache** – one button each for downloaded subtitles and recognised text (Settings tab), handy when something was detected wrongly
+- **Windows EXE** – each release has a `RipNamer.exe` that needs no Python installation
+- **Portable** – everything (settings, cache, logs) lives in the program folder. Delete the folder and it's gone completely
 - API keys and password are **encrypted with Windows DPAPI** (optional)
 
 ## How is this different from other tools?
@@ -83,6 +89,10 @@ Developed and tested on Windows. The core works on Linux/macOS as well (paths in
 Enter them on the **Settings** tab and press **Test connection** – tests never download a subtitle, so they don't use up any quota.
 
 ## Installation
+
+**Easiest: the EXE.** Download `RipNamer-…-windows.zip` from the [latest release](../../releases/latest), unzip it into a folder of your choice and double-click `RipNamer.exe`. No Python needed – MKVToolNix, Tesseract and ffmpeg still have to be installed (steps 3 and 5 below). Settings and data are stored next to the EXE.
+
+**Or run it from source:**
 
 1. Download or clone this repository into a folder of your choice, e.g. `C:\Tools\RipNamer`.
 2. Install Python, then in that folder run `pip install -r requirements.txt`.
@@ -141,6 +151,10 @@ All settings can be changed on the Settings tab; they are stored in `config.ini`
 | `extras_name` | `Staffel {staffel} - Extras {nr}` | name for extras (`{nr}` = two-digit running number) |
 | `min_score` / `min_abstand` | `0.15` / `0.05` | when a match counts as reliable |
 | `verschluesseln` | `ja` | encrypt API keys and password (Windows DPAPI) |
+| `parallel` | `3` | how many files are read at the same time (1–8) |
+| `specials_suchen` | `ja` | compare extras with the specials (season 0) on TMDB |
+| `specials_ordner` | `staffel` | where specials go: `staffel` = season folder, `season00` = own `Season 00` folder |
+| `log_max_mb` | `500` | keep older logs in `data/logs/` up to this size in total (0 = only the last one) |
 | `player`, `tesseract`, `mkvtoolnix_ordner`, `ffmpeg` | | program paths (empty = search automatically) |
 
 ## Files and privacy
@@ -157,7 +171,9 @@ RipNamer/
 └── data/                  created by the program
     ├── cache/subs/        downloaded subtitles (<TMDB-ID>/S07_en/E01.srt …)
     ├── cache/ocr/         recognized text per MKV (makes re-scans fast)
-    ├── log.txt            detailed log of the last run
+    ├── log.txt            detailed log of the current/last run
+    ├── logs/              older logs (at most log_max_mb in total, oldest are deleted first)
+    ├── queue.json         the queue
     ├── api_counter.json   API request counter shown in the footer
     └── ui_state.json      last folder and series
 ```
@@ -169,17 +185,19 @@ Each renamed folder gets a `rename_log.csv` that makes **Undo** possible.
 
 ## Troubleshooting
 
-- **Look at `data/log.txt`** – it lists every file with its length, the chosen subtitle track, timing, the start of the recognized text and the final decision.
+- **Look at `data/log.txt`** (older runs: `data/logs/`) – it lists every file with its length, the chosen subtitle track, timing, the start of the recognized text and the final decision.
 - *"keine lesbare Untertitelspur"* – the file has no subtitle track in the configured language. Files with **no** subtitles at all are treated as extras.
 - *Everything is "uncertain"* – check that the subtitle language matches (`sprache`) and that Tesseract has that language installed (Setup tab).
-- *Episodes treated as extras* – check the runtime shown next to the season; very long double episodes can exceed 1.7 × the runtime. Choose the episode manually in the drop-down.
+- *Episodes treated as extras* – check the runtime shown next to the season. Files between 1.7 × and 2.6 × the runtime are checked as possible double episodes; anything longer counts as a "play all" title. Choose the episode (or double episode) manually in the drop-down.
+- *Wrong reference subtitles* – Settings tab → **Cache** → *Delete subtitles*; the next scan downloads them again.
 - *OpenSubtitles daily limit* – already downloaded subtitles are kept; run the scan again the next day, or add SubDL/SubSource keys.
 
 ## Limitations
 
 - Needs a subtitle track in the MKV (DVD/Blu-ray image subtitles or text). Episodes without any subtitles cannot be identified.
 - OCR is tuned for typical white/grey subtitles; unusual coloured or italic subtitles may be recognized less well (detection still works with partly wrong text).
-- Double episodes stored as one file are not split.
+- Double episodes stored as one file are not split (they are named `S01E01-E02`, which Jellyfin supports).
+- The EXE is not code-signed, so Windows SmartScreen may warn on first start ("More info" → "Run anyway").
 
 ## Credits
 

@@ -20,6 +20,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,7 +30,8 @@ import requests
 import series_renamer as su
 
 PORT = 8765
-HTML_DATEI = su.SKRIPT_ORDNER / "app.html"
+HTML_DATEI = su.RESSOURCEN_ORDNER / "app.html"     # bei der EXE: in der EXE eingepackt
+WS_DATEI = su.DATEN_ORDNER / "queue.json"         # Warteschlange (ohne Ergebnisse)
 MERKER_DATEI = su.DATEN_ORDNER / "ui_state.json"
 ZAEHLER_DATEI = su.DATEN_ORDNER / "api_counter.json"
 
@@ -160,6 +162,7 @@ class Zustand:
         self.staffel = None
         self.episoden = {}     # {nr: {titel, imdb}}
         self.ergebnisse = []   # letzte Scan-Ergebnisse
+        self.specials = {}     # {nr: titel} der Specials (Staffel 0) zum letzten Scan
         self.os_token = None
 
     def laden(self):
@@ -325,29 +328,20 @@ def _scan(tmdb_id, staffel, ordner, sprache="de"):
         if Z.staffel != staffel or not Z.episoden:
             staffel_details(tmdb_id, staffel)
         episoden = {k: v["titel"] for k, v in Z.episoden.items()}
-        dateien = su.mkv_dateien(ordner)
-        if not dateien:
-            raise RuntimeError(L("Keine MKV-Dateien im Ordner.", "No MKV files in this folder."))
-        Z.scan["schritt"] = L("Lade Vergleichs-Untertitel …", "Loading reference subtitles …")
-        uhr.schritt("untertitel")
-        referenzen, cache = su.untertitel_besorgen(Z.cfg, Z.tmdb_noetig(), tmdb_id, Z.serie["name"],
-                                                    staffel, episoden)
-        if not referenzen:
-            raise RuntimeError(L("Keine Vergleichs-Untertitel gefunden (API-Schlüssel prüfen).",
-                                 "No reference subtitles found (check your API keys)."))
 
-        def fortschritt(i, n, name):
+        def fortschritt(i, n, name, text=None):
             with Z.lock:
-                Z.scan.update(i=i, n=n, datei=name, schritt=L("Lese Untertitel aus den MKVs …", "Reading subtitles from the MKVs …"))
+                Z.scan.update(i=i, n=n, datei=name, schritt=text or L("Lese Untertitel aus den MKVs …", "Reading subtitles from the MKVs …"))
 
-        ergebnisse = su.analysieren(Z.cfg, dateien, episoden, referenzen, fortschritt=fortschritt,
-                                    laufzeit=getattr(Z, "laufzeit", None), phase=uhr.schritt)
+        ergebnisse, specials, n_ref = _erkennen(tmdb_id, Z.serie["name"], staffel, episoden, ordner,
+                                                getattr(Z, "laufzeit", None), fortschritt, uhr.schritt)
         uhr.ende()
         Z.ergebnisse = ergebnisse
+        Z.specials = specials
         Z.ordner = ordner
         with Z.lock:
             Z.scan.update(fertig=True, schritt=L("Fertig", "Done"), dauer=time.time() - Z.scan["start"],
-                          referenzen=len(referenzen))
+                          referenzen=n_ref)
         os_kontingent_abfragen()
     except BaseException as e:  # auch sys.exit aus dem Programmkern abfangen
         su.log(traceback.format_exc())
@@ -360,12 +354,35 @@ def _scan(tmdb_id, staffel, ordner, sprache="de"):
             Z.scan["laeuft"] = False
 
 
+def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschritt, phase):
+    """Gemeinsamer Teil von Scan und Warteschlange: Untertitel laden, MKVs lesen, zuordnen, Specials suchen.
+    Gibt (ergebnisse, specials {nr: titel}, anzahl_vergleichs_untertitel) zurück."""
+    dateien = su.mkv_dateien(ordner)
+    if not dateien:
+        raise RuntimeError(L("Keine MKV-Dateien im Ordner.", "No MKV files in this folder."))
+    fortschritt(0, 0, "", L("Lade Vergleichs-Untertitel …", "Loading reference subtitles …"))
+    phase("untertitel")
+    referenzen, _ = su.untertitel_besorgen(Z.cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
+    if not referenzen:
+        raise RuntimeError(L("Keine Vergleichs-Untertitel gefunden (API-Schlüssel prüfen).",
+                             "No reference subtitles found (check your API keys)."))
+    ergebnisse = su.analysieren(Z.cfg, dateien, episoden, referenzen, fortschritt=fortschritt,
+                                laufzeit=laufzeit, phase=phase)
+    phase("specials")
+    specials = su.specials_abgleichen(
+        Z.cfg, Z.tmdb_noetig(), tmdb_id, serienname, ergebnisse,
+        fortschritt=lambda i, n, name: fortschritt(i, n, name, L("Vergleiche Extras mit den Specials …",
+                                                                 "Comparing extras with the specials …")))
+    return ergebnisse, specials, len(referenzen)
+
+
 def extras_info():
     """Für die Vorschau der Extras-Namen in der Oberfläche."""
     cfg = Z.cfg or su.lade_config(beenden=False)
     muster = cfg.get("allgemein", "extras_name", fallback=su.EXTRAS_MUSTER) or su.EXTRAS_MUSTER
     return {"extras_muster": muster,
-            "extras_start": su.extras_startnummer(Z.ordner, muster, Z.staffel) if Z.ordner else 1}
+            "extras_start": su.extras_startnummer(Z.ordner, muster, Z.staffel) if Z.ordner else 1,
+            "specials_ordner": su.specials_ordner_relativ(Z.ordner) if Z.ordner else ""}
 
 
 def ergebnisse_json():
@@ -375,6 +392,8 @@ def ergebnisse_json():
     for e in Z.ergebnisse:
         aus.append({
             "datei": su.relativ(Z.ordner, e["datei"]), "ep": e["ep"], "vorschlag": e["vorschlag"],
+            "doppel": e.get("doppel"), "aktion": su.ergebnis_aktion(e),
+            "special": ({**e["special"], "score": round(e["special"]["score"], 4)} if e.get("special") else None),
             "extra_vorschlag": su.ist_extra_vorschlag(e),
             "hinweis_art": ("playall" if "Alle abspielen" in e["hinweis"] else
                             "kurz" if e["hinweis"].startswith("übersprungen") else
@@ -392,8 +411,8 @@ def _datei_im_ordner(name):
     if not Z.ordner:
         raise RuntimeError(L("Kein Ordner gewählt.", "No folder selected."))
     p = Z.ordner / name
-    basis = Z.ordner.resolve()
-    if basis not in p.resolve().parents or not p.is_file():
+    erlaubt = [Z.ordner.resolve(), (Z.ordner / ".." / su.SPECIALS_ORDNER).resolve(), (Z.ordner / su.SPECIALS_ORDNER).resolve()]
+    if not any(b in p.resolve().parents for b in erlaubt) or not p.is_file():
         raise RuntimeError(L("Datei nicht gefunden: ", "File not found: ") + name)
     return p
 
@@ -412,28 +431,49 @@ def _starte_player(p):
         subprocess.Popen(["xdg-open", str(p)])
 
 
-def umbenennen(zuordnung, in_staffelordner=True):
-    """zuordnung: [{datei, ep}] – ep: Folgennummer, 'extras' oder leer (nicht anfassen)."""
-    if not Z.serie or not Z.episoden or Z.staffel is None:
-        raise RuntimeError(L("Erst Serie, Staffel und Scan.", "Choose series and season and scan first."))
-    eps = [z["ep"] for z in zuordnung if z.get("ep") and z["ep"] != "extras"]
-    if len(eps) != len(set(eps)):
+def _plan_pruefen(zuordnung, episoden):
+    """Prüft die Auswahl: jede Folge (auch die Hälften von Doppelfolgen) und jedes Special nur einmal."""
+    vergeben = []
+    for z in zuordnung:
+        aktion = z.get("ep")
+        if not aktion or aktion == "extras":
+            continue
+        sp = su.special_nummer(aktion)
+        if sp is not None:
+            vergeben.append(("sp", sp))
+            continue
+        folgen = su.aktion_folgen(aktion)
+        if not folgen or any(f not in episoden for f in folgen):
+            raise RuntimeError(L("Unbekannte Folge ", "Unknown episode ") + str(aktion))
+        vergeben += folgen
+    if len(vergeben) != len(set(vergeben)):
         raise RuntimeError(L("Eine Folge ist mehreren Dateien zugeordnet – bitte korrigieren.",
                              "An episode is assigned to more than one file – please fix that."))
-    titel = {k: v["titel"] for k, v in Z.episoden.items()}
-    muster = extras_info()["extras_muster"]
-    extras = [_datei_im_ordner(z["datei"]) for z in zuordnung if z.get("ep") == "extras"]
-    nummern = su.extras_nummerieren(Z.ordner, extras, muster, Z.staffel)
+
+
+def _plan_bauen(ordner, zuordnung, serienname, staffel, titel, specials, in_staffelordner, muster, datei_von):
+    extras = [datei_von(z["datei"]) for z in zuordnung if z.get("ep") == "extras"]
+    nummern = su.extras_nummerieren(ordner, extras, muster, staffel)
     plan = []
     for z in zuordnung:
         aktion = z.get("ep")
         if not aktion:
             continue
-        if aktion != "extras" and int(aktion) not in Z.episoden:
-            raise RuntimeError(L("Unbekannte Folge ", "Unknown episode ") + f"E{int(aktion):02d}")
-        d = _datei_im_ordner(z["datei"])
-        plan.append((d, su.ziel_relativ(Z.ordner, d, aktion, Z.serie["name"], Z.staffel, titel,
-                                        in_staffelordner, extra_nr=nummern.get(d), extras_muster=muster)))
+        d = datei_von(z["datei"])
+        plan.append((d, su.ziel_relativ(ordner, d, aktion, serienname, staffel, titel, in_staffelordner,
+                                        extra_nr=nummern.get(d), extras_muster=muster, specials=specials)))
+    return plan
+
+
+def umbenennen(zuordnung, in_staffelordner=True):
+    """zuordnung: [{datei, ep}] – ep: Folgennummer, Doppelfolge "23-24", Special "sp:5", 'extras'
+    oder leer (nicht anfassen)."""
+    if not Z.serie or not Z.episoden or Z.staffel is None:
+        raise RuntimeError(L("Erst Serie, Staffel und Scan.", "Choose series and season and scan first."))
+    _plan_pruefen(zuordnung, Z.episoden)
+    titel = {k: v["titel"] for k, v in Z.episoden.items()}
+    plan = _plan_bauen(Z.ordner, zuordnung, Z.serie["name"], Z.staffel, titel, Z.specials, in_staffelordner,
+                       extras_info()["extras_muster"], _datei_im_ordner)
     su.protokoll_starten(f"Oberfläche: umbenennen in {Z.ordner}")
     erledigt = su.umbenennen_ausfuehren(Z.ordner, plan)
     _namen_umstellen(dict(erledigt))
@@ -459,6 +499,208 @@ def rueckgaengig():
     su.rueckgaengig(Z.ordner)
     _namen_umstellen({z["neu"]: z["alt"] for z in zeilen})
     return len(zeilen)
+
+
+# --------------------------------------------------------------------------- #
+#  Warteschlange: mehrere Staffeln nacheinander erkennen (z. B. über Nacht)
+# --------------------------------------------------------------------------- #
+
+class Warteschlange:
+    def __init__(self):
+        self.liste = []          # [{id, tmdb_id, serie, staffel, ordner, status, zusammenfassung, fehler, …}]
+        self.laeuft = False
+        self.anhalten = False
+        self.auto = False        # sichere Treffer gleich umbenennen
+        self.ergebnisse = {}     # id -> {ergebnisse, specials, dauer} (nur im Speicher)
+
+
+W = Warteschlange()
+
+
+def ws_laden():
+    try:
+        d = json.loads(WS_DATEI.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    W.liste = d.get("liste", [])
+    W.auto = bool(d.get("auto"))
+    for x in W.liste:
+        if x.get("status") == "laeuft":
+            x["status"] = "wartet"
+
+
+def ws_speichern():
+    try:
+        WS_DATEI.parent.mkdir(parents=True, exist_ok=True)
+        WS_DATEI.write_text(json.dumps({"liste": W.liste, "auto": W.auto}, ensure_ascii=False, indent=1),
+                            encoding="utf-8")
+    except Exception:
+        su.log(traceback.format_exc())
+
+
+def ws_json():
+    with Z.lock:
+        s = dict(Z.scan) if Z.scan.get("warteschlange") else {}
+    return {"liste": [{**x, "ergebnis_da": x["id"] in W.ergebnisse} for x in W.liste],
+            "laeuft": W.laeuft, "anhalten": W.anhalten, "auto": W.auto,
+            "aktuell": {k: s.get(k) for k in ("i", "n", "datei", "schritt")} if s else None}
+
+
+def ws_hinzufuegen(tmdb_id, serie, staffel, ordner):
+    p = Path(ordner)
+    if not p.is_dir():
+        raise RuntimeError(L("Ordner nicht gefunden oder nicht erreichbar", "Folder not found or not reachable"))
+    for x in W.liste:
+        if x["ordner"] == str(p) and x["staffel"] == staffel and x["status"] in ("wartet", "laeuft"):
+            raise RuntimeError(L("Dieser Ordner steht schon in der Warteschlange.", "This folder is already queued."))
+    W.liste.append({"id": uuid.uuid4().hex[:8], "tmdb_id": tmdb_id, "serie": serie, "staffel": staffel,
+                    "ordner": str(p), "dateien": len(su.mkv_dateien(p)), "status": "wartet",
+                    "zusammenfassung": None, "fehler": None, "hinzugefuegt": time.strftime("%Y-%m-%d %H:%M")})
+    ws_speichern()
+
+
+def ws_entfernen(wid=None, erledigte=False):
+    if erledigte:
+        W.liste = [x for x in W.liste if x["status"] in ("wartet", "laeuft")]
+    else:
+        x = next((x for x in W.liste if x["id"] == wid), None)
+        if x and x["status"] == "laeuft":
+            raise RuntimeError(L("Wird gerade bearbeitet.", "Currently being processed."))
+        W.liste = [x for x in W.liste if x["id"] != wid]
+    W.ergebnisse = {k: v for k, v in W.ergebnisse.items() if any(x["id"] == k for x in W.liste)}
+    ws_speichern()
+
+
+def ws_starten(auto):
+    with Z.lock:
+        if Z.scan.get("laeuft") or P.status.get("laeuft") or W.laeuft:
+            raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
+        if not any(x["status"] == "wartet" for x in W.liste):
+            raise RuntimeError(L("Nichts in der Warteschlange.", "Nothing queued."))
+        W.laeuft, W.anhalten, W.auto = True, False, bool(auto)
+        Z.scan = {"laeuft": True, "warteschlange": True, "schritt": L("Starte …", "Starting …"), "i": 0, "n": 0,
+                  "datei": "", "zeilen": [], "fehler": None, "fertig": False, "start": time.time()}
+    ws_speichern()
+    sprache = getattr(_SPRACHE, "wert", "de")
+    threading.Thread(target=_ws_lauf, args=(sprache,), daemon=True).start()
+
+
+def _ws_zusammenfassung(ergebnisse, episoden, umbenannt=0):
+    vergeben = {f for e in ergebnisse if e["ep"] for f in (e.get("doppel") or [e["ep"]])}
+    return {"sicher": sum(1 for e in ergebnisse if e["status"] == "OK"),
+            "pruefen": sum(1 for e in ergebnisse if e["status"] in ("??", "AU")),
+            "doppel": sum(1 for e in ergebnisse if e.get("doppel")),
+            "extras": sum(1 for e in ergebnisse if su.ist_extra_vorschlag(e) and not e.get("special")),
+            "specials": sum(1 for e in ergebnisse if e.get("special")),
+            "liegen": sum(1 for e in ergebnisse if su.ergebnis_aktion(e) is None),
+            "fehlen": [f for f in sorted(episoden) if f not in vergeben],
+            "umbenannt": umbenannt}
+
+
+def _ws_auto_umbenennen(x, ergebnisse, serienname, titel, specials):
+    """Nur sichere Treffer: Folgen/Doppelfolgen mit Status OK, Specials, eindeutige Extras."""
+    ordner = Path(x["ordner"])
+    zuordnung = []
+    for e in ergebnisse:
+        aktion = su.ergebnis_aktion(e)
+        if aktion is None or (e["ep"] and e["status"] != "OK"):
+            continue
+        zuordnung.append({"datei": su.relativ(ordner, e["datei"]), "ep": aktion})
+    if not zuordnung:
+        return 0
+    _plan_pruefen(zuordnung, titel)
+    in_staffel = Z.cfg.get("allgemein", "folgen_in_staffelordner", fallback="ja").lower() in ("ja", "yes", "1", "true")
+    muster = Z.cfg.get("allgemein", "extras_name", fallback=su.EXTRAS_MUSTER) or su.EXTRAS_MUSTER
+
+    def datei_von(rel):
+        return ordner / rel
+
+    plan = _plan_bauen(ordner, zuordnung, serienname, x["staffel"], titel, specials, in_staffel, muster, datei_von)
+    erledigt = dict(su.umbenennen_ausfuehren(ordner, plan))
+    for e in ergebnisse:
+        rel = su.relativ(ordner, e["datei"])
+        if rel in erledigt:
+            e["datei"] = ordner / erledigt[rel]
+            e["auto_umbenannt"] = True
+    return len(erledigt)
+
+
+def _ws_lauf(sprache="de"):
+    _SPRACHE.wert = sprache
+    original_info = su.info
+
+    def info_mit_anzeige(text=""):
+        original_info(text)
+        with Z.lock:
+            Z.scan["zeilen"] = (Z.scan["zeilen"] + [str(text)])[-300:]
+
+    su.info = info_mit_anzeige
+    try:
+        Z.laden()
+        while not W.anhalten:
+            x = next((x for x in W.liste if x["status"] == "wartet"), None)
+            if not x:
+                break
+            x.update(status="laeuft", fehler=None, start=time.strftime("%H:%M"))
+            ws_speichern()
+            nr = sum(1 for y in W.liste if y["status"] not in ("wartet",))
+            gesamt = nr + sum(1 for y in W.liste if y["status"] == "wartet")
+            kopf = f"[{nr}/{gesamt}] {x['serie']} – {L('Staffel', 'Season')} {x['staffel']}: "
+            t0 = time.time()
+            try:
+                su.protokoll_starten(f"Warteschlange: TMDB {x['tmdb_id']}, Staffel {x['staffel']}, {x['ordner']}")
+                tmdb = Z.tmdb_noetig()
+                serienname = tmdb.serie(x["tmdb_id"])
+                titel = tmdb.staffel(x["tmdb_id"], x["staffel"])
+                laufzeit = getattr(tmdb, "laufzeit", None)
+
+                def fortschritt(i, n, name, text=None):
+                    with Z.lock:
+                        Z.scan.update(i=i, n=n, datei=name, schritt=kopf + (text or L("lese Untertitel …", "reading subtitles …")))
+
+                ergebnisse, specials, _ = _erkennen(x["tmdb_id"], serienname, x["staffel"], titel, Path(x["ordner"]),
+                                                    laufzeit, fortschritt, lambda schluessel: None)
+                umbenannt = 0
+                if W.auto:
+                    fortschritt(0, 0, "", L("benenne sichere Treffer um …", "renaming safe matches …"))
+                    umbenannt = _ws_auto_umbenennen(x, ergebnisse, serienname, titel, specials)
+                W.ergebnisse[x["id"]] = {"ergebnisse": ergebnisse, "specials": specials,
+                                         "dauer": time.time() - t0}
+                x.update(status="fertig", serie=serienname, dauer=round(time.time() - t0),
+                         zusammenfassung=_ws_zusammenfassung(ergebnisse, titel, umbenannt))
+            except BaseException as e:  # auch sys.exit aus dem Programmkern
+                su.log(traceback.format_exc())
+                x.update(status="fehler", fehler=str(e) or e.__class__.__name__)
+            ws_speichern()
+        try:
+            os_kontingent_abfragen()
+        except Exception:
+            pass
+    finally:
+        su.info = original_info
+        with Z.lock:
+            Z.scan = {"laeuft": False}
+            W.laeuft = False
+        ws_speichern()
+
+
+def ws_oeffnen(wid):
+    """Ergebnis eines Warteschlangen-Eintrags in den Reiter „Umbenennen“ laden. Serie, Staffel und Ordner
+    hat die Oberfläche vorher gewählt (wie bei einem normalen Scan)."""
+    x = next((x for x in W.liste if x["id"] == wid), None)
+    if not x:
+        raise RuntimeError(L("Eintrag nicht gefunden.", "Entry not found."))
+    daten = W.ergebnisse.get(wid)
+    if not daten:
+        return {"neu_scannen": True}
+    if Z.scan.get("laeuft"):
+        raise RuntimeError(L("Bitte warten, bis die Warteschlange fertig ist.", "Please wait until the queue has finished."))
+    Z.ordner = Path(x["ordner"])
+    Z.ergebnisse = daten["ergebnisse"]
+    Z.specials = daten["specials"]
+    with Z.lock:
+        Z.scan = {"laeuft": False, "fertig": True, "dauer": daten["dauer"], "zeilen": [], "schritt": L("Fertig", "Done")}
+    return {"fertig": True, "dauer": daten["dauer"], "ergebnisse": ergebnisse_json(), **extras_info()}
 
 
 def os_kontingent_abfragen():
@@ -608,6 +850,7 @@ def pruef_bericht_json():
                 "keine_untertitel": e["keine_untertitel"], "doppelt_mit": e["doppelt_mit"],
                 "vertauscht_mit": e["vertauscht_mit"], "inhalt_schon_da": e["inhalt_schon_da"],
                 "vorschlag": e["vorschlag"], "korrigiert": e.get("korrigiert", False),
+                "doppel_vorschlag": e.get("doppel_vorschlag"),
                 "zaehlung": e.get("zaehlung"), "ausnahme": e.get("ausnahme", False),
                 "status_vorher": e.get("status_vorher"), "aussortiert": e.get("aussortiert", False),
                 "geloescht": e.get("geloescht", False),
@@ -647,8 +890,8 @@ def pruef_korrigieren(dateien):
         alt = su.relativ(P.ordner, e["datei"])
         if alt in neu:
             e["vor_korrektur"] = {k: v for k, v in e.items() if k != "vor_korrektur"}
-            e.update(datei=P.ordner / neu[alt], korrigiert=True, name_folgen=[e["ist"]], status="ok",
-                     vorschlag=None, titel_abweichung=False)
+            e.update(datei=P.ordner / neu[alt], korrigiert=True, name_folgen=e.get("doppel_vorschlag") or [e["ist"]],
+                     status="ok", vorschlag=None, titel_abweichung=False)
     return erledigt
 
 
@@ -703,8 +946,8 @@ def pruef_ausfuehren(korrigieren, aussortieren):
             e.update(datei=P.ordner / neu[rel], aussortiert=True, vorschlag=None)
             n_weg += 1
         else:
-            e.update(datei=P.ordner / neu[rel], korrigiert=True, name_folgen=[e["ist"]], status="ok",
-                     vorschlag=None, titel_abweichung=False)
+            e.update(datei=P.ordner / neu[rel], korrigiert=True, name_folgen=e.get("doppel_vorschlag") or [e["ist"]],
+                     status="ok", vorschlag=None, titel_abweichung=False)
             n_korr += 1
     return n_korr, n_weg
 
@@ -964,6 +1207,18 @@ def _version(befehl):
         return None
 
 
+def _python_punkte(punkt, v):
+    punkt("Python", v >= (3, 9), f"Version {v.major}.{v.minor}.{v.micro}",
+          "https://www.python.org/downloads/", None, L("Führt das Programm aus", "Runs the program"))
+    try:
+        import PIL
+        pakete, ok = f"requests {requests.__version__}, Pillow {PIL.__version__}", True
+    except Exception:
+        pakete, ok = L("fehlt", "missing"), False
+    punkt(L("Python-Pakete", "Python packages"), ok, pakete, "https://pypi.org/project/requests/",
+          "pip install -r requirements.txt", L("Internetzugriff und Bildbearbeitung", "Web access and image handling"))
+
+
 def setup_pruefen():
     cfg = su.lade_config(beenden=False)
     a = lambda feld: cfg.get("allgemein", feld, fallback="").strip()
@@ -975,15 +1230,12 @@ def setup_pruefen():
                        "wofuer": wofuer, "pflicht": pflicht})
 
     v = sys.version_info
-    punkt("Python", v >= (3, 9), f"Version {v.major}.{v.minor}.{v.micro}",
-          "https://www.python.org/downloads/", None, L("Führt das Programm aus", "Runs the program"))
-    try:
-        import PIL
-        pakete, ok = f"requests {requests.__version__}, Pillow {PIL.__version__}", True
-    except Exception:
-        pakete, ok = L("fehlt", "missing"), False
-    punkt(L("Python-Pakete", "Python packages"), ok, pakete, "https://pypi.org/project/requests/",
-          "pip install -r requirements.txt", L("Internetzugriff und Bildbearbeitung", "Web access and image handling"))
+    if getattr(sys, "frozen", False):   # RipNamer.exe: Python und Pakete sind eingebaut
+        punkt("RipNamer.exe", True, L(f"Python {v.major}.{v.minor} und alle Pakete sind eingebaut",
+                                      f"Python {v.major}.{v.minor} and all packages are built in"),
+              "https://github.com/Totermann2/RipNamer/releases/latest", None, L("Führt das Programm aus", "Runs the program"))
+    else:
+        _python_punkte(punkt, v)
 
     mkv = su.finde_programm_optional("mkvmerge", a("mkvtoolnix_ordner"))
     punkt("MKVToolNix", mkv, (_version([mkv, "--version"]) or mkv) if mkv else nicht_gefunden,
@@ -1066,7 +1318,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Logo/Icons – nur einfache Dateinamen aus dem Ordner assets/
                 name = url.path[len("/assets/"):]
                 typen = {".png": "image/png", ".ico": "image/x-icon"}
-                datei = su.SKRIPT_ORDNER / "assets" / name
+                datei = su.RESSOURCEN_ORDNER / "assets" / name
                 endung = datei.suffix.lower()
                 if (not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or endung not in typen
                         or not datei.is_file()):
@@ -1110,6 +1362,10 @@ class Handler(BaseHTTPRequestHandler):
                     s["laufzeit"] = round(time.time() - s["start"], 1)
                 s["ergebnisse"] = ergebnisse_json() if s.get("fertig") else []
                 self._antwort(s)
+            elif url.path == "/api/cache":
+                self._antwort(su.cache_stand())
+            elif url.path == "/api/warteschlange":
+                self._antwort(ws_json())
             elif url.path == "/api/pruef_ordner":
                 self._antwort(pruef_ordner_info(q.get("pfad", "")))
             elif url.path == "/api/bibliothek":
@@ -1161,6 +1417,26 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/scan":
                 scan_starten(int(daten["id"]), int(daten["staffel"]), daten["ordner"])
                 self._antwort({"ok": True})
+            elif self.path == "/api/cache_leeren":
+                if Z.scan.get("laeuft") or P.status.get("laeuft"):
+                    raise RuntimeError(L("Bitte warten, bis Scan bzw. Prüfung fertig ist.",
+                                         "Please wait until the scan or check has finished."))
+                n = su.cache_leeren(daten.get("art"))
+                self._antwort({"ok": True, "anzahl": n, **su.cache_stand()})
+            elif self.path == "/api/ws_hinzufuegen":
+                ws_hinzufuegen(int(daten["id"]), daten.get("serie") or "", int(daten["staffel"]), daten["ordner"])
+                self._antwort(ws_json())
+            elif self.path == "/api/ws_entfernen":
+                ws_entfernen(daten.get("wid"), bool(daten.get("erledigte")))
+                self._antwort(ws_json())
+            elif self.path == "/api/ws_starten":
+                ws_starten(bool(daten.get("auto")))
+                self._antwort(ws_json())
+            elif self.path == "/api/ws_anhalten":
+                W.anhalten = True
+                self._antwort(ws_json())
+            elif self.path == "/api/ws_oeffnen":
+                self._antwort(ws_oeffnen(daten["wid"]))
             elif self.path == "/api/abspielen":
                 abspielen(daten["datei"])
                 self._antwort({"ok": True})
@@ -1244,6 +1520,7 @@ def main():
     su.alte_daten_uebernehmen()
     ZAEHLER.__init__()  # Zähler ggf. aus den übernommenen Daten neu laden
     Z.laden()
+    ws_laden()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}/"
     print(f"Oberfläche läuft: {url}")

@@ -4,6 +4,17 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `s
 
 🇩🇪 Deutsche Version: [CHANGELOG.de.md](CHANGELOG.de.md)
 
+## 1.9 – 2026-12-02
+
+### New
+- **Double episodes**: a double-length file containing two episodes is recognised and named `S07E23-E24 - Title A & Title B.mkv` – Jellyfin then counts both episodes and they disappear from the missing list. Files between 1.7× and 2.6× the runtime are read completely; if their episodes already exist as separate files they are treated as "play all" titles as before. The drop-down offers double episodes for long files. The *Check* tab suggests the same name for already sorted double-length files (pre-ticked).
+- **Specials**: extras are compared with the specials (season 0) on TMDB. Matches are named `Series - S00E05 - Title.mkv` and stay in their season folder (`specials_ordner = season00` puts them into a `Season 00` folder instead). Can be switched off (`specials_suchen`).
+- **Queue**: "+ Queue" adds the selected season; "▶ Start queue" detects all of them one after another. Option "Rename safe matches right away" renames reliable episodes, double episodes, specials and clear extras automatically – uncertain files stay for you. "View" opens a result in the normal table. The queue survives a restart (results are recalculated quickly from the cache).
+- **Faster scans**: several files are read at the same time (`parallel`, default 3). Also applies to the *Check* tab.
+- **Clear cache**: Settings tab → *Cache* shows the size of downloaded subtitles and recognised text, with one delete button each.
+- **Keep logs**: older logs are kept in `data/logs/`, at most 500 MB in total (`log_max_mb`); the oldest are deleted first.
+- **Windows EXE**: GitHub builds `RipNamer.exe` for every release – no Python installation needed.
+
 ## 1.8 – 2026-11-29
 
 Versions 1.1 to 1.7 were not released separately – all their changes are included in this version.

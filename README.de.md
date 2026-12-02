@@ -32,7 +32,13 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Sortierte Serien prüfen** (Reiter *Prüfen*) – liest alle Staffeln einer schon sortierten Serie und meldet nur, was nicht passt: „S03E04 ist eigentlich Folge 6“, vertauschte oder doppelte Folgen, fehlende Folgen, Folgennummern, die es laut TMDB nicht gibt. Falsche Namen lassen sich mit einem Klick korrigieren
 - **Zeituhr** – Laufzeit des Scans live, dazu die Dauer jedes Schritts (Folgenliste, Vergleichs-Untertitel, Dateien untersuchen, Lesen & Texterkennung, Zuordnen, Umbenennen) und die Lesezeit pro Datei
 - **Oberfläche im Browser, auf Deutsch** (oben rechts auf Englisch umschaltbar), Einstellungsseite mit Verbindungstests, Setup-Seite, die alle nötigen Programme prüft
-- **Portabel** – alles (Einstellungen, Zwischenspeicher, Protokoll) liegt im Programmordner. Ordner löschen, und alles ist weg
+- **Doppelfolgen** – eine doppelt lange Datei mit zwei Folgen heißt `S07E23-E24 - Titel A & Titel B.mkv`, so zählt Jellyfin beide Folgen. „Alle abspielen“-Titel, deren Folgen schon einzeln da sind, landen weiter bei den Extras. Im Reiter *Prüfen* gibt es denselben Vorschlag für schon sortierte Doppelfolgen
+- **Specials** – Extras werden mit den Specials (Staffel 0) bei TMDB verglichen; Treffer heißen `S00E05 - Titel.mkv` und bleiben im Staffelordner, zu dem sie gehören (Jellyfin zeigt sie trotzdem unter „Specials“); mit `specials_ordner = season00` kommen sie stattdessen in einen Ordner `Season 00`
+- **Warteschlange** – mehrere Staffeln hinzufügen und nacheinander erkennen lassen (z. B. über Nacht). Auf Wunsch werden sichere Treffer gleich umbenannt, sodass für dich nur die unsicheren übrig bleiben
+- **Schneller** – mehrere Dateien werden gleichzeitig gelesen (Einstellung `parallel`, Standard 3)
+- **Zwischenspeicher leeren** – je ein Knopf für heruntergeladene Untertitel und erkannte Texte (Reiter Einstellungen), praktisch zur Fehlersuche
+- **Windows-EXE** – jedes Release enthält eine `RipNamer.exe`, die ohne Python-Installation läuft
+- **Portabel** – alles (Einstellungen, Zwischenspeicher, Protokolle) liegt im Programmordner. Ordner löschen, und alles ist weg
 - API-Schlüssel und Passwort werden **mit dem Windows-Datenschutz (DPAPI) verschlüsselt** (abschaltbar)
 
 ## Was ist anders als bei anderen Programmen?
@@ -84,6 +90,10 @@ Entwickelt und getestet unter Windows. Der Programmkern läuft auch unter Linux/
 Im Reiter **Einstellungen** eintragen und **Verbindung testen** drücken – die Tests laden nie Untertitel herunter und verbrauchen kein Kontingent.
 
 ## Installation
+
+**Am einfachsten: die EXE.** `RipNamer-…-windows.zip` vom [neuesten Release](../../releases/latest) herunterladen, in einen beliebigen Ordner entpacken und `RipNamer.exe` doppelklicken. Python braucht es dann nicht – MKVToolNix, Tesseract und ffmpeg müssen trotzdem installiert sein (Schritte 3 und 5 unten). Einstellungen und Daten liegen neben der EXE.
+
+**Oder direkt aus dem Quellcode:**
 
 1. Dieses Projekt in einen beliebigen Ordner herunterladen, z. B. `C:\Tools\RipNamer`.
 2. Python installieren, dann in diesem Ordner `pip install -r requirements.txt` ausführen.
@@ -142,6 +152,10 @@ Alles lässt sich im Reiter Einstellungen ändern; gespeichert wird in der `conf
 | `extras_name` | `Staffel {staffel} - Extras {nr}` | Name für Extras (`{nr}` = zweistellige laufende Nummer) |
 | `min_score` / `min_abstand` | `0.15` / `0.05` | ab wann eine Zuordnung als sicher gilt |
 | `verschluesseln` | `ja` | API-Schlüssel und Passwort verschlüsseln (Windows-DPAPI) |
+| `parallel` | `3` | wie viele Dateien gleichzeitig gelesen werden (1–8) |
+| `specials_suchen` | `ja` | Extras mit den Specials (Staffel 0) bei TMDB vergleichen |
+| `specials_ordner` | `staffel` | wohin Specials kommen: `staffel` = Staffelordner, `season00` = eigener Ordner `Season 00` |
+| `log_max_mb` | `500` | ältere Protokolle in `data/logs/` bis zu dieser Gesamtgröße aufheben (0 = nur das letzte) |
 | `player`, `tesseract`, `mkvtoolnix_ordner`, `ffmpeg` | | Programmpfade (leer = automatisch suchen) |
 
 ## Dateien und Datenschutz
@@ -158,7 +172,9 @@ RipNamer/
 └── data/                  legt das Programm selbst an
     ├── cache/subs/        heruntergeladene Untertitel (<TMDB-ID>/S07_en/E01.srt …)
     ├── cache/ocr/         erkannter Text pro MKV (macht erneute Scans schnell)
-    ├── log.txt            ausführliches Protokoll des letzten Laufs
+    ├── log.txt            ausführliches Protokoll des aktuellen/letzten Laufs
+    ├── logs/              ältere Protokolle (zusammen höchstens log_max_mb, die ältesten werden zuerst gelöscht)
+    ├── queue.json         die Warteschlange
     ├── api_counter.json   Zähler der API-Anfragen für die Fußleiste
     └── ui_state.json      letzter Ordner und letzte Serie
 ```
@@ -170,17 +186,19 @@ In jedem umbenannten Ordner liegt eine `rename_log.csv`, die **Rückgängig** m�
 
 ## Fehlersuche
 
-- **In `data/log.txt` schauen** – dort steht jede Datei mit Länge, gewählter Untertitelspur, Zeiten, Anfang des erkannten Texts und der Entscheidung.
+- **In `data/log.txt` schauen** (frühere Läufe: `data/logs/`) – dort steht jede Datei mit Länge, gewählter Untertitelspur, Zeiten, Anfang des erkannten Texts und der Entscheidung.
 - *„keine lesbare Untertitelspur“* – die Datei hat keine Untertitel in der eingestellten Sprache. Dateien **ganz ohne** Untertitel gelten als Extras.
 - *Alles „unsicher“* – passt die Untertitelsprache (`sprache`)? Hat Tesseract diese Sprache installiert (Reiter Setup)?
-- *Folgen landen bei den Extras* – Laufzeit neben der Staffel prüfen; sehr lange Doppelfolgen können über dem 1,7-fachen liegen. Folge dann per Auswahlliste zuordnen.
+- *Folgen landen bei den Extras* – Laufzeit neben der Staffel prüfen. Dateien zwischen dem 1,7- und 2,6-fachen werden als mögliche Doppelfolge geprüft, längere gelten als „Alle abspielen“-Titel. Folge (oder Doppelfolge) dann per Auswahlliste zuordnen.
+- *Falsche Vergleichs-Untertitel* – Reiter Einstellungen → **Zwischenspeicher** → *Untertitel löschen*; beim nächsten Scan werden sie neu geladen.
 - *Tageslimit bei OpenSubtitles* – schon geladene Untertitel bleiben gespeichert; am nächsten Tag erneut scannen oder Schlüssel für SubDL/SubSource eintragen.
 
 ## Grenzen
 
 - Die MKV braucht eine Untertitelspur (Bild-Untertitel von DVD/Blu-ray oder Text). Folgen ganz ohne Untertitel lassen sich nicht erkennen.
 - Die Texterkennung ist auf übliche weiße/graue Untertitel abgestimmt; ungewöhnlich farbige oder kursive Untertitel werden schlechter gelesen (die Erkennung klappt trotzdem meist).
-- Doppelfolgen in einer Datei werden nicht getrennt.
+- Doppelfolgen in einer Datei werden nicht getrennt (sie heißen `S01E01-E02`, das versteht Jellyfin).
+- Die EXE ist nicht signiert – Windows SmartScreen kann beim ersten Start warnen („Weitere Informationen“ → „Trotzdem ausführen“).
 
 ## Danksagung
 

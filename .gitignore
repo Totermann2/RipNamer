@@ -7,3 +7,8 @@ data/
 # Python
 __pycache__/
 *.pyc
+
+# EXE build (PyInstaller)
+build/
+dist/
+*.spec

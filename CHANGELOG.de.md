@@ -4,6 +4,17 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 
 🇬🇧 English version: [CHANGELOG.md](CHANGELOG.md)
 
+## 1.9 – 02.12.2026
+
+### Neu
+- **Doppelfolgen**: Eine doppelt lange Datei mit zwei Folgen wird erkannt und `S07E23-E24 - Titel A & Titel B.mkv` genannt – Jellyfin zählt dann beide Folgen und sie verschwinden aus der Fehlliste. Dateien zwischen dem 1,7- und 2,6-fachen der Laufzeit werden ganz gelesen; sind ihre Folgen schon einzeln da, gelten sie wie bisher als „Alle abspielen“-Titel. Die Auswahlliste bietet bei langen Dateien Doppelfolgen an. Im Reiter *Prüfen* gibt es denselben Namensvorschlag für schon sortierte, doppelt lange Dateien (vorab angehakt).
+- **Specials**: Extras werden mit den Specials (Staffel 0) bei TMDB verglichen. Treffer heißen `Serie - S00E05 - Titel.mkv` und bleiben in ihrem Staffelordner (`specials_ordner = season00` legt sie stattdessen in einen Ordner `Season 00`). Abschaltbar (`specials_suchen`).
+- **Warteschlange**: „+ Warteschlange“ merkt die gewählte Staffel vor, „▶ Warteschlange starten“ erkennt alle nacheinander. Mit „Sichere Treffer gleich umbenennen“ werden sichere Folgen, Doppelfolgen, Specials und eindeutige Extras automatisch umbenannt – Unsicheres bleibt für dich liegen. „Ansehen“ öffnet ein Ergebnis in der gewohnten Tabelle. Die Warteschlange übersteht einen Neustart (Ergebnisse werden dann dank Zwischenspeicher schnell neu berechnet).
+- **Schnellere Scans**: Mehrere Dateien werden gleichzeitig gelesen (`parallel`, Standard 3). Gilt auch im Reiter *Prüfen*.
+- **Zwischenspeicher leeren**: Reiter Einstellungen → *Zwischenspeicher* zeigt die Größe der heruntergeladenen Untertitel und erkannten Texte, mit je einem Lösch-Knopf.
+- **Protokolle aufheben**: Ältere Protokolle bleiben in `data/logs/`, zusammen höchstens 500 MB (`log_max_mb`); die ältesten werden zuerst gelöscht.
+- **Windows-EXE**: GitHub baut zu jedem Release eine `RipNamer.exe` – keine Python-Installation nötig.
+
 ## 1.8 – 29.11.2026
 
 Die Zwischenstände 1.1 bis 1.7 wurden nicht einzeln veröffentlicht – ihre Neuerungen stecken alle in dieser Version.
