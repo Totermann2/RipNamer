@@ -163,6 +163,7 @@ class Zustand:
         self.episoden = {}     # {nr: {titel, imdb}}
         self.ergebnisse = []   # letzte Scan-Ergebnisse
         self.specials = {}     # {nr: titel} der Specials (Staffel 0) zum letzten Scan
+        self.specials_bericht = None   # Extras mit/ohne Untertitel, Specials-Vergleich (für die Anzeige)
         self.os_token = None
 
     def laden(self):
@@ -333,11 +334,12 @@ def _scan(tmdb_id, staffel, ordner, sprache="de"):
             with Z.lock:
                 Z.scan.update(i=i, n=n, datei=name, schritt=text or L("Lese Untertitel aus den MKVs …", "Reading subtitles from the MKVs …"))
 
-        ergebnisse, specials, n_ref = _erkennen(tmdb_id, Z.serie["name"], staffel, episoden, ordner,
+        ergebnisse, specials, n_ref, sp_bericht = _erkennen(tmdb_id, Z.serie["name"], staffel, episoden, ordner,
                                                 getattr(Z, "laufzeit", None), fortschritt, uhr.schritt)
         uhr.ende()
         Z.ergebnisse = ergebnisse
         Z.specials = specials
+        Z.specials_bericht = sp_bericht
         Z.ordner = ordner
         with Z.lock:
             Z.scan.update(fertig=True, schritt=L("Fertig", "Done"), dauer=time.time() - Z.scan["start"],
@@ -356,7 +358,7 @@ def _scan(tmdb_id, staffel, ordner, sprache="de"):
 
 def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschritt, phase):
     """Gemeinsamer Teil von Scan und Warteschlange: Untertitel laden, MKVs lesen, zuordnen, Specials suchen.
-    Gibt (ergebnisse, specials {nr: titel}, anzahl_vergleichs_untertitel) zurück."""
+    Gibt (ergebnisse, specials {nr: titel}, anzahl_vergleichs_untertitel, specials_bericht) zurück."""
     dateien = su.mkv_dateien(ordner)
     if not dateien:
         raise RuntimeError(L("Keine MKV-Dateien im Ordner.", "No MKV files in this folder."))
@@ -369,11 +371,13 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
     ergebnisse = su.analysieren(Z.cfg, dateien, episoden, referenzen, fortschritt=fortschritt,
                                 laufzeit=laufzeit, phase=phase)
     phase("specials")
+    bericht = {}
     specials = su.specials_abgleichen(
         Z.cfg, Z.tmdb_noetig(), tmdb_id, serienname, ergebnisse,
         fortschritt=lambda i, n, name: fortschritt(i, n, name, L("Vergleiche Extras mit den Specials …",
-                                                                 "Comparing extras with the specials …")))
-    return ergebnisse, specials, len(referenzen)
+                                                                 "Comparing extras with the specials …")),
+        bericht=bericht)
+    return ergebnisse, specials, len(referenzen), bericht
 
 
 def extras_info():
@@ -382,7 +386,8 @@ def extras_info():
     muster = cfg.get("allgemein", "extras_name", fallback=su.EXTRAS_MUSTER) or su.EXTRAS_MUSTER
     return {"extras_muster": muster,
             "extras_start": su.extras_startnummer(Z.ordner, muster, Z.staffel) if Z.ordner else 1,
-            "specials_ordner": su.specials_ordner_relativ(Z.ordner) if Z.ordner else ""}
+            "specials_ordner": su.specials_ordner_relativ(Z.ordner) if Z.ordner else "",
+            "specials_bericht": Z.specials_bericht}
 
 
 def ergebnisse_json():
@@ -658,13 +663,13 @@ def _ws_lauf(sprache="de"):
                     with Z.lock:
                         Z.scan.update(i=i, n=n, datei=name, schritt=kopf + (text or L("lese Untertitel …", "reading subtitles …")))
 
-                ergebnisse, specials, _ = _erkennen(x["tmdb_id"], serienname, x["staffel"], titel, Path(x["ordner"]),
+                ergebnisse, specials, _, sp_bericht = _erkennen(x["tmdb_id"], serienname, x["staffel"], titel, Path(x["ordner"]),
                                                     laufzeit, fortschritt, lambda schluessel: None)
                 umbenannt = 0
                 if W.auto:
                     fortschritt(0, 0, "", L("benenne sichere Treffer um …", "renaming safe matches …"))
                     umbenannt = _ws_auto_umbenennen(x, ergebnisse, serienname, titel, specials)
-                W.ergebnisse[x["id"]] = {"ergebnisse": ergebnisse, "specials": specials,
+                W.ergebnisse[x["id"]] = {"ergebnisse": ergebnisse, "specials": specials, "specials_bericht": sp_bericht,
                                          "dauer": time.time() - t0}
                 x.update(status="fertig", serie=serienname, dauer=round(time.time() - t0),
                          zusammenfassung=_ws_zusammenfassung(ergebnisse, titel, umbenannt))
@@ -698,6 +703,7 @@ def ws_oeffnen(wid):
     Z.ordner = Path(x["ordner"])
     Z.ergebnisse = daten["ergebnisse"]
     Z.specials = daten["specials"]
+    Z.specials_bericht = daten.get("specials_bericht")
     with Z.lock:
         Z.scan = {"laeuft": False, "fertig": True, "dauer": daten["dauer"], "zeilen": [], "schritt": L("Fertig", "Done")}
     return {"fertig": True, "dauer": daten["dauer"], "ergebnisse": ergebnisse_json(), **extras_info()}

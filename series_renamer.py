@@ -1843,23 +1843,66 @@ def ergebnis_aktion(e):
     return "extras" if ist_extra_vorschlag(e) else None
 
 
-def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=None):
+def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=None, bericht=None):
     """Vergleicht die Extras eines Scans mit den Specials (Staffel 0) bei TMDB. Treffer bekommen
     e["special"] = {nr, titel, score}. Nur Extras mit Untertiteln, die nicht 'Alle abspielen' sind.
-    Gibt {nr: titel} aller Specials der Serie zurück (für die Dateinamen)."""
+    Gibt {nr: titel} aller Specials der Serie zurück (für die Dateinamen).
+    bericht (dict) wird für die Anzeige gefüllt: wie viele Extras Untertitel haben, was verglichen wurde,
+    grund = warum nichts verglichen wurde (aus, keine_extras, keine_untertitel, keine_specials,
+    keine_passenden, keine_vergleiche) oder None."""
+    b = bericht if bericht is not None else {}
+    extras = [e for e in ergebnisse if ist_extra_vorschlag(e)]
+    b.update(extras=len(extras), alle_abspielen=0, mit_ut=0, andere_sprache=0, ohne_ut=0, zu_kurz=0,
+             tmdb_specials=0, passend=0, referenzen=0, verglichen=0, treffer=0, grund=None,
+             sprache=cfg.get("allgemein", "sprache", fallback="en"))
     if cfg.get("allgemein", "specials_suchen", fallback="ja").strip().lower() not in ("ja", "yes", "1", "true"):
+        b["grund"] = "aus"
         return {}
-    kandidaten = [e for e in ergebnisse if ist_extra_vorschlag(e) and "Alle abspielen" not in e["hinweis"]
-                  and "gar keine Untertitel" not in e["hinweis"] and e.get("dauer", 0) >= 1.5]
+    if not extras:
+        b["grund"] = "keine_extras"
+        return {}
+
+    # 1. Welche Extras haben überhaupt eine Untertitelspur (in der eingestellten Sprache)?
+    leser = MkvLeser(cfg)
+    metas = {}
+    kandidaten = []
+    for e in extras:
+        if "Alle abspielen" in e["hinweis"]:
+            b["alle_abspielen"] += 1
+            continue
+        try:
+            meta = metas[id(e)] = leser.untersuchen(e["datei"])
+        except Exception as ex:
+            log(f"Specials: {e['datei'].name}: {ex}")
+            b["ohne_ut"] += 1
+            continue
+        if leser.waehle_spur(meta) is not None:
+            b["mit_ut"] += 1
+            if e.get("dauer", 0) >= 1.5:
+                kandidaten.append(e)
+            else:
+                b["zu_kurz"] += 1
+        elif any(t.get("type") == "subtitles" for t in meta.get("tracks", [])):
+            b["andere_sprache"] += 1
+        else:
+            b["ohne_ut"] += 1
+    info(f"\nExtras: {len(extras)} – {b['mit_ut']} mit Untertiteln ({b['sprache']}), "
+         f"{b['andere_sprache']} nur andere Sprache, {b['ohne_ut']} ohne, {b['alle_abspielen']} 'Alle abspielen'")
     if not kandidaten:
+        b["grund"] = "keine_untertitel"
         return {}
+
+    # 2. Specials bei TMDB
     try:
         d = tmdb._get(f"/tv/{tmdb_id}/season/0")
     except Exception as ex:
         log(f"Specials: keine Staffel 0 bei TMDB ({ex})")
-        return {}
+        d = {}
     alle = {e["episode_number"]: e.get("name") or f"Special {e['episode_number']}" for e in d.get("episodes", [])}
+    b["tmdb_specials"] = len(alle)
     if not alle:
+        b["grund"] = "keine_specials"
+        info("Specials: TMDB kennt keine Specials zu dieser Serie")
         return {}
     # nur Specials mit passender Länge (spart Untertitel-Downloads), höchstens 30
     laengen = [e["dauer"] for e in kandidaten]
@@ -1869,22 +1912,27 @@ def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=
         if not rt or any(0.6 * rt <= l <= 1.5 * rt + 2 for l in laengen):
             passend[e["episode_number"]] = alle[e["episode_number"]]
     passend = dict(sorted(passend.items())[:30])
+    b["passend"] = len(passend)
     if not passend:
+        b["grund"] = "keine_passenden"
+        info("Specials: kein Special hat eine passende Länge")
         return alle
-    info(f"\nSpecials: vergleiche {len(kandidaten)} Extras mit {len(passend)} Specials von TMDB ...")
+
+    # 3. Vergleichs-Untertitel der Specials laden und vergleichen
+    info(f"Specials: vergleiche {len(kandidaten)} Extras mit {len(passend)} Specials von TMDB ...")
     referenzen, _ = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, 0, passend)
+    b["referenzen"] = len(referenzen)
     if not referenzen:
+        b["grund"] = "keine_vergleiche"
         info("Specials: keine Vergleichs-Untertitel gefunden")
         return alle
     abgleich = Abgleich(referenzen)
-    leser = MkvLeser(cfg)
     min_abstand = cfg.getfloat("allgemein", "min_abstand", fallback=0.05)
     grenze = cfg.getfloat("allgemein", "schnell_min_score", fallback=0.50)   # strenger als bei Folgen
 
     def lesen(e):
         try:
-            meta = leser.untersuchen(e["datei"])
-            text, _ = leser.text_lesen(e["datei"], meta, None)
+            text, _ = leser.text_lesen(e["datei"], metas[id(e)], None)
             return abgleich.bewerte(text)
         except Exception as ex:
             log(f"Specials: {e['datei'].name}: {ex}")
@@ -1894,6 +1942,7 @@ def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=
                                 fertig=(lambda nr, i: fortschritt(nr, len(kandidaten), kandidaten[i]["datei"].name))
                                 if fortschritt else None)
     scores = {i: w for i, w in werte.items() if w}
+    b["verglichen"] = len(scores)
     treffer = 0
     for i, ep in zuordnen(scores).items():
         sc = scores[i]
@@ -1902,6 +1951,7 @@ def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=
             kandidaten[i]["special"] = {"nr": ep, "titel": alle.get(ep, f"Special {ep}"), "score": sc[ep]}
             treffer += 1
             info(f"  {kandidaten[i]['datei'].name} = Special S00E{ep:02d} {alle.get(ep, '')} ({sc[ep]:.0%})")
+    b["treffer"] = treffer
     info(f"Specials: {treffer} von {len(kandidaten)} Extras erkannt")
     return alle
 

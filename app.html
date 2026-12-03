@@ -106,6 +106,8 @@
   .b-manuell { background: #173a33; color: var(--info); }
   .b-extra { background: #2b2140; color: #c297ff; }
   .b-special { background: #1d3340; color: var(--akzent2); }
+  .extras-info { margin: 4px 0 14px; padding: 8px 12px; border-left: 3px solid #c297ff; background: var(--panel2);
+                 border-radius: 6px; font-size: 13px; line-height: 1.5; }
   .ws-zeile td { vertical-align: middle; }
   .ws-status { font-size: 12px; }
   .cache-zeile { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0;
@@ -258,6 +260,7 @@
 
     <div id="ergebnis" class="versteckt" style="margin-top:16px">
       <div class="zusammenfassung" id="zusammenfassung"></div>
+      <div id="extras-info" class="extras-info versteckt"></div>
       <div class="sortierleiste">
         <label class="schalter" style="margin-right:auto"><input type="checkbox" id="extras-aus" onchange="extrasFiltern()">
           <span data-i18n="extrasAusblenden"></span></label>
@@ -458,6 +461,21 @@ const TEXTE = {
     cacheFrageOcr: "Alle erkannten Texte löschen?\n\nBeim nächsten Scan wird jede Datei neu gelesen – das dauert länger.",
     cacheGeleert: n => `${n} Dateien gelöscht.`,
     pDoppelVorschlag: l => `Doppelfolge – neuer Name ${l} zählt beide Folgen`,
+    exInfo: (b, sp) => {
+      const teile = [`<b>${b.mit_ut} mit ${sp}n Untertiteln</b>${b.zu_kurz ? ` (${b.zu_kurz} davon unter 1,5 min)` : ""}`];
+      if (b.andere_sprache) teile.push(`${b.andere_sprache} nur in anderer Sprache`);
+      if (b.ohne_ut) teile.push(`${b.ohne_ut} ohne Untertitel`);
+      if (b.alle_abspielen) teile.push(`${b.alle_abspielen} „Alle abspielen“`);
+      const grund = {
+        aus: "Vergleich mit den Specials ist ausgeschaltet (Einstellungen).",
+        keine_untertitel: "Ohne passende Untertitel ist kein Vergleich mit den Specials möglich.",
+        keine_specials: "TMDB kennt zu dieser Serie keine Specials.",
+        keine_passenden: `TMDB kennt ${b.tmdb_specials} Special${b.tmdb_specials === 1 ? "" : "s"}, aber keins hat eine passende Länge.`,
+        keine_vergleiche: `Für ${b.passend} passende${b.passend === 1 ? "s Special" : " Specials"} gab es keine Vergleichs-Untertitel.`,
+      }[b.grund] || `Mit ${b.referenzen} Special${b.referenzen === 1 ? "" : "s"} verglichen (TMDB kennt ${b.tmdb_specials}): <b>${b.treffer} als Special erkannt</b>.`;
+      return b.grund === "aus" ? `📀 ${b.extras} mögliche Extras · ${grund}` : `📀 Von ${b.extras} möglichen Extras: ${teile.join(", ")}.<br>${grund}`;
+    },
+    spracheAdj: { en: "englische", de: "deutsche", fr: "französische", es: "spanische", it: "italienische", nl: "niederländische" },
     uhrTitel: "Laufzeit des Scans", umbenanntIn: (n, sek) => `${n} Dateien umbenannt (${sek}).`, sortFolge: "Folge (aufsteigend)", sortDatei: "Datei / Ordner",
     sortGenauAb: "Genauigkeit (niedrigste zuerst)", sortGenauAuf: "Genauigkeit (höchste zuerst)", sortStatus: "Status (Prüfbedarf zuerst)",
     spDatei: "Datei", spFolge: "Folge", spGenau: "Genauigkeit", spStatus: "Status", spNeu: "Neuer Name",
@@ -627,6 +645,21 @@ const TEXTE = {
     cacheFrageOcr: "Delete all recognised text?\n\nThe next scan reads every file again – this takes longer.",
     cacheGeleert: n => `${n} files deleted.`,
     pDoppelVorschlag: l => `double episode – new name ${l} counts both episodes`,
+    exInfo: (b, sp) => {
+      const teile = [`<b>${b.mit_ut} with ${sp} subtitles</b>${b.zu_kurz ? ` (${b.zu_kurz} of them under 1.5 min)` : ""}`];
+      if (b.andere_sprache) teile.push(`${b.andere_sprache} only in another language`);
+      if (b.ohne_ut) teile.push(`${b.ohne_ut} without subtitles`);
+      if (b.alle_abspielen) teile.push(`${b.alle_abspielen} “play all”`);
+      const grund = {
+        aus: "Comparing with the specials is switched off (Settings).",
+        keine_untertitel: "Without matching subtitles the extras can't be compared with the specials.",
+        keine_specials: "TMDB lists no specials for this series.",
+        keine_passenden: `TMDB lists ${b.tmdb_specials} specials, but none has a matching length.`,
+        keine_vergleiche: `No reference subtitles were found for the ${b.passend} matching specials.`,
+      }[b.grund] || `Compared with ${b.referenzen} special${b.referenzen === 1 ? "" : "s"} (TMDB lists ${b.tmdb_specials}): <b>${b.treffer} recognised as special${b.treffer === 1 ? "" : "s"}</b>.`;
+      return b.grund === "aus" ? `📀 ${b.extras} possible extras · ${grund}` : `📀 Of ${b.extras} possible extras: ${teile.join(", ")}.<br>${grund}`;
+    },
+    spracheAdj: { en: "English", de: "German", fr: "French", es: "Spanish", it: "Italian", nl: "Dutch" },
     uhrTitel: "Scan time", umbenanntIn: (n, sek) => `${n} files renamed (${sek}).`, sortFolge: "Episode (ascending)", sortDatei: "File / folder",
     sortGenauAb: "Match (lowest first)", sortGenauAuf: "Match (highest first)", sortStatus: "Status (needs checking first)",
     spDatei: "File", spFolge: "Episode", spGenau: "Match", spStatus: "Status", spNeu: "New name",
@@ -771,7 +804,7 @@ function spracheSetzen(sp) {
   if (S.staffel != null) staffelAnzeigen(); else staffelHinweis();
   if (S.ordnerInfo) zeigeOrdner(S.ordnerInfo);
   if (S.ergebnisse.length) { neuZeichnen(); }
-  uhrZeichnen(); wsZeichnen();
+  uhrZeichnen(); wsZeichnen(); if (S.ergebnisse.length) extrasInfoZeichnen();
   if (!$("s-einstellungen").classList.contains("versteckt")) einstellungenLaden();
   if (!$("s-setup").classList.contains("versteckt")) setupLaden();
   if (!S.poll && !S.ergebnisse.length) pruefeBereit();
@@ -1060,8 +1093,15 @@ function zeigeErgebnis(liste) {
   liste.forEach(e => S.wahl[e.datei] = standardWahl(e));
   $("extras-aus").checked = Object.values(S.wahl).filter(w => w === "extras").length > 10;
   $("ergebnis").classList.remove("versteckt");
+  extrasInfoZeichnen();
   neuZeichnen();
   $("sortierung").value = "folge"; sortieren();
+}
+function extrasInfoZeichnen() {
+  const b = S.scanStatus && S.scanStatus.specials_bericht, el = $("extras-info");
+  const zeigen = !!b && b.extras > 0;
+  el.classList.toggle("versteckt", !zeigen);
+  if (zeigen) el.innerHTML = t("exInfo", b, (t("spracheAdj") || {})[b.sprache] || b.sprache);
 }
 function neuZeichnen() {
   const sortierung = $("sortierung").value;
