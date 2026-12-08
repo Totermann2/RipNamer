@@ -74,7 +74,7 @@ jobs:
           choco install mkvtoolnix tesseract -y --no-progress
           $mkv = "C:\Program Files\MKVToolNix"
           Copy-Item "$mkv\mkvmerge.exe", "$mkv\mkvextract.exe" "$tools/mkvtoolnix/"
-          Get-ChildItem $mkv -Recurse -Include COPYING*, LICENSE* | Select-Object -First 1 | Copy-Item -Destination "$pkg/licenses/MKVToolNix-COPYING.txt"
+          Invoke-WebRequest "https://codeberg.org/mbunkus/mkvtoolnix/raw/branch/main/COPYING" -OutFile "$pkg/licenses/MKVToolNix-COPYING.txt"
           $tess = "C:\Program Files\Tesseract-OCR"
           Copy-Item "$tess\tesseract.exe", "$tess\*.dll" "$tools/tesseract/"
           Copy-Item "$tess\tessdata\eng.traineddata", "$tess\tessdata\osd.traineddata" "$tools/tesseract/tessdata/"
@@ -139,6 +139,7 @@ jobs:
           for ($i = 0; $i -lt 10 -and (Test-Path pkg/RipNamer/data); $i++) {
             Remove-Item pkg/RipNamer/data -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2
           }
+          Remove-Item pkg/RipNamer/config.ini -Force -ErrorAction SilentlyContinue   # vom Selbsttest angelegt
           $name = "RipNamer-v$env:VERSION-windows"
           Compress-Archive -Path pkg/RipNamer -DestinationPath "$name.zip"
           "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
