@@ -4,6 +4,16 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
 
 🇩🇪 Deutsche Version: [CHANGELOG.de.md](CHANGELOG.de.md)
 
+## 1.13 – unreleased
+
+### Added
+- **Stand-alone Windows package**: `RipNamer.exe` now opens in its own program window (Microsoft Edge WebView2, built into Windows 10/11) – no black console window and no browser tab any more. Closing the window quits RipNamer.
+- **No extra downloads**: FFmpeg, MKVToolNix (mkvmerge, mkvextract) and Tesseract OCR with English and German are included in the `tools` folder of the package. Python is not needed either. Tools you set in the settings still take priority. Licenses: see `THIRD_PARTY_NOTICES.md`; the source code of the bundled GPL/LGPL programs is published with every release.
+
+### Changed
+- External programs (ffmpeg, Tesseract, mkvextract) no longer flash a console window.
+- Starting RipNamer a second time just opens another window instead of failing.
+
 ## 1.12 – unreleased
 
 ### Added

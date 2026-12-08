@@ -1918,6 +1918,24 @@ def fenster_oeffnen(url):
     webbrowser.open_new(url)
 
 
+def _eigenes_fenster(url):
+    """Öffnet die Oberfläche in einem eigenen Programmfenster (pywebview: unter Windows Microsofts WebView2,
+    das in Windows 10/11 schon eingebaut ist). Kehrt zurück, wenn das Fenster geschlossen wird.
+    False, wenn pywebview fehlt oder nicht starten kann – dann wird der Browser benutzt."""
+    try:
+        import webview
+    except Exception:
+        return False
+    try:
+        webview.create_window(f"RipNamer {su.VERSION}", url, width=1440, height=920, min_size=(900, 600),
+                              text_select=True)
+        webview.start(private_mode=False, storage_path=str(su.DATEN_ORDNER / "webview"))
+        return True
+    except Exception:
+        su.log("Own window could not be opened – using the browser instead:\n" + traceback.format_exc())
+        return False
+
+
 def main():
     su.protokoll_starten("UI started")
     su.alte_daten_uebernehmen()
@@ -1926,13 +1944,34 @@ def main():
     n = merker_lesen().get("namen") or {}
     su.namen_setzen(n.get("titel"), n.get("jahr"))   # Namensschema (Folgentitel / Jahr) wie zuletzt gewählt
     ws_laden()
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}/"
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        # läuft schon (z. B. zweimal gestartet): nur ein weiteres Fenster zur laufenden Instanz öffnen
+        su.log("Port already in use – RipNamer is probably already running; opening another window")
+        if "--ohne-browser" not in sys.argv and not ("--browser" not in sys.argv and _eigenes_fenster(url)):
+            fenster_oeffnen(url)
+        return
     print(f"RipNamer is running: {url}")
-    print("Keep this window open. To quit: close this window or click 'Quit' in the app.")
     threading.Thread(target=os_kontingent_abfragen, daemon=True).start()
-    if "--ohne-browser" not in sys.argv:
-        threading.Timer(0.8, lambda: fenster_oeffnen(url)).start()
+    if "--ohne-browser" in sys.argv:          # nur der Server (z. B. Test beim Bauen der EXE)
+        server.serve_forever()
+        return
+    if "--browser" not in sys.argv:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        if _eigenes_fenster(url):
+            os._exit(0)                         # Fenster geschlossen -> Programm beenden
+        # kein eigenes Fenster möglich: weiter wie bisher im Browser (Server läuft schon)
+        print("Keep this window open. To quit: close this window or click 'Quit' in the app.")
+        fenster_oeffnen(url)
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            return
+    print("Keep this window open. To quit: close this window or click 'Quit' in the app.")
+    threading.Timer(0.8, lambda: fenster_oeffnen(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

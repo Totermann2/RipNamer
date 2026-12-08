@@ -43,7 +43,7 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **🎬 Filme (BETA, ungetestet)** – eigener Reiter: findet den Hauptfilm einer Disc über die TMDB-Laufzeit (und Untertitel, wenn mehrere Titel passen), benennt ihn `Titel (Jahr) [tmdbid-X]` für Jellyfin und schiebt den Rest nach `extras/`. Work in Progress, auf eigene Gefahr
 - **Untertitel als .srt** – die von der Disc gelesenen Untertitel werden als `… - S01E01 - Titel.en.srt` per Knopf **📝 .srt erstellen** neben die Folge gelegt, so zeigt Jellyfin Text-Untertitel, statt Bild-Untertitel ins Bild einzubrennen. Dateien, die der Scan ohnehin ganz gelesen hat, bekommen ihre .srt automatisch (Einstellung `srt_speichern`). Untertitel neben einer umbenannten Datei wandern mit
 - **Kontrolle mit TheDiscDB** – das Ergebnis wird mit [TheDiscDB](https://thediscdb.com) verglichen (welcher Disc-Titel welche Folge ist); Abweichungen werden „unsicher“ markiert (Einstellung `discdb`, kein Konto nötig)
-- **Windows-EXE** – jedes Release enthält eine `RipNamer.exe`, die ohne Python-Installation läuft
+- **Windows-Paket** – jedes Release enthält ein fertiges Paket: `RipNamer.exe` öffnet sich im eigenen Fenster (keine Konsole), FFmpeg, MKVToolNix und Tesseract sind dabei – nichts weiter zu installieren
 - **Portabel** – alles (Einstellungen, Zwischenspeicher, Protokolle) liegt im Programmordner. Ordner löschen, und alles ist weg
 - API-Schlüssel und Passwort werden **mit dem Windows-Datenschutz (DPAPI) verschlüsselt** (abschaltbar)
 
@@ -97,7 +97,7 @@ Im Reiter **Einstellungen** eintragen und **Verbindung testen** drücken – die
 
 ## Installation
 
-**Am einfachsten: die EXE.** `RipNamer-…-windows.zip` vom [neuesten Release](../../releases/latest) herunterladen, in einen beliebigen Ordner entpacken und `RipNamer.exe` doppelklicken. Python braucht es dann nicht – MKVToolNix, Tesseract und ffmpeg müssen trotzdem installiert sein (Schritte 3 und 5 unten). Einstellungen und Daten liegen neben der EXE.
+**Am einfachsten: das Windows-Paket.** `RipNamer-…-windows.zip` vom [neuesten Release](../../releases/latest) herunterladen, in einen beliebigen Ordner entpacken und `RipNamer.exe` doppelklicken. Ab 1.13 muss nichts weiter installiert werden: Python, FFmpeg, MKVToolNix und Tesseract (Englisch + Deutsch) sind dabei, das Fenster nutzt WebView2 aus Windows 10/11. Einstellungen und Daten liegen neben der EXE. Lizenzen der mitgelieferten Programme: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 **Oder direkt aus dem Quellcode:**
 

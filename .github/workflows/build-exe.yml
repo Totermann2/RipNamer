@@ -1,8 +1,16 @@
-# Baut RipNamer.exe (Windows) und hängt sie an das GitHub-Release.
-# Builds RipNamer.exe (Windows) and attaches it to the GitHub release.
+# Baut das Windows-Paket von RipNamer (RipNamer.exe ohne Konsolenfenster + mitgelieferte Programme)
+# und hängt es an das GitHub-Release.
+# Builds the RipNamer Windows package (RipNamer.exe without a console window + bundled tools)
+# and attaches it to the GitHub release.
 #
-# Läuft automatisch, wenn ein Tag wie "v1.9" gepusht bzw. ein Release mit so einem Tag erstellt wird.
-# Von Hand: GitHub → Actions → "Build Windows EXE" → "Run workflow" (die EXE liegt dann unter "Artifacts").
+# Läuft automatisch, wenn ein Tag wie "v1.13" gepusht bzw. ein Release mit so einem Tag erstellt wird.
+# Von Hand: GitHub → Actions → "Build Windows EXE" → "Run workflow" (das Paket liegt dann unter "Artifacts").
+#
+# Mitgeliefert (siehe THIRD_PARTY_NOTICES.md):
+#   tools/ffmpeg      – FFmpeg, LGPL-Build von BtbN (github.com/BtbN/FFmpeg-Builds)
+#   tools/mkvtoolnix  – mkvmerge + mkvextract (GPL-2.0), aus dem offiziellen Windows-Paket (Chocolatey)
+#   tools/tesseract   – Tesseract-OCR (Apache-2.0), UB-Mannheim-Build (Chocolatey), Sprachen eng + deu + osd
+# Der Quelltext der GPL/LGPL-Programme in genau diesen Versionen wird als eigenes Archiv mit veröffentlicht.
 
 name: Build Windows EXE
 
@@ -27,47 +35,125 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pywebview pyinstaller
 
-      - name: Build RipNamer.exe
+      - name: Version
+        shell: pwsh
+        run: |
+          $v = python -c "import re;print(re.search(r'VERSION = \"([^\"]+)\"', open('ripnamer.py', encoding='utf-8').read()).group(1))"
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "RipNamer $v"
+
+      - name: Build RipNamer.exe (no console window, own window via WebView2)
         run: >
-          pyinstaller --noconfirm --clean --onefile --name RipNamer
+          pyinstaller --noconfirm --clean --onefile --windowed --name RipNamer
           --icon assets/favicon.ico
           --add-data "app.html;."
           --add-data "assets;assets"
           --hidden-import ripnamer
+          --collect-all webview
           app.py
 
-      - name: Smoke test (EXE starts and answers)
+      - name: Bundle tools (FFmpeg, MKVToolNix, Tesseract)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/RipNamer.exe -ArgumentList "--ohne-browser" -PassThru
+          $ErrorActionPreference = "Stop"
+          $pkg = "pkg/RipNamer"
+          $tools = "$pkg/tools"
+          New-Item -ItemType Directory "$tools/ffmpeg", "$tools/mkvtoolnix", "$tools/tesseract/tessdata", "$pkg/licenses" -Force | Out-Null
+          Copy-Item dist/RipNamer.exe $pkg/
+
+          # --- FFmpeg (LGPL build, static: only ffmpeg.exe is needed)
+          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_x
+          $ff = Get-ChildItem ffmpeg_x -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $ff.FullName "$tools/ffmpeg/"
+          Get-ChildItem ffmpeg_x -Recurse -Filter LICENSE.txt | Select-Object -First 1 | Copy-Item -Destination "$pkg/licenses/FFmpeg-LICENSE.txt"
+
+          # --- MKVToolNix + Tesseract (official Windows builds via Chocolatey)
+          choco install mkvtoolnix tesseract -y --no-progress
+          $mkv = "C:\Program Files\MKVToolNix"
+          Copy-Item "$mkv\mkvmerge.exe", "$mkv\mkvextract.exe" "$tools/mkvtoolnix/"
+          Get-ChildItem $mkv -Recurse -Include COPYING*, LICENSE* | Select-Object -First 1 | Copy-Item -Destination "$pkg/licenses/MKVToolNix-COPYING.txt"
+          $tess = "C:\Program Files\Tesseract-OCR"
+          Copy-Item "$tess\tesseract.exe", "$tess\*.dll" "$tools/tesseract/"
+          Copy-Item "$tess\tessdata\eng.traineddata", "$tess\tessdata\osd.traineddata" "$tools/tesseract/tessdata/"
+          Copy-Item "$tess\tessdata\configs", "$tess\tessdata\tessconfigs" "$tools/tesseract/tessdata/" -Recurse -ErrorAction SilentlyContinue
+          Invoke-WebRequest "https://raw.githubusercontent.com/tesseract-ocr/tessdata/main/deu.traineddata" -OutFile "$tools/tesseract/tessdata/deu.traineddata"
+          Invoke-WebRequest "https://raw.githubusercontent.com/tesseract-ocr/tesseract/main/LICENSE" -OutFile "$pkg/licenses/Tesseract-LICENSE.txt"
+
+          # --- versions (for THIRD_PARTY_NOTICES and the source archive)
+          $vff = (& "$tools/ffmpeg/ffmpeg.exe" -version | Select-Object -First 1)
+          $vmkv = (& "$tools/mkvtoolnix/mkvmerge.exe" --version | Select-Object -First 1)
+          $vtess = (& "$tools/tesseract/tesseract.exe" --version 2>&1 | Select-Object -First 1)
+          "FFmpeg:     $vff`nMKVToolNix: $vmkv`nTesseract:  $vtess" | Out-File "$pkg/licenses/VERSIONS.txt" -Encoding utf8
+          Get-Content "$pkg/licenses/VERSIONS.txt"
+          "VFF=$vff" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VMKV=$vmkv" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          Copy-Item README.md, README.de.md, CHANGELOG.md, CHANGELOG.de.md, LICENSE, THIRD_PARTY_NOTICES.md $pkg/
+
+      - name: Smoke test (EXE starts, finds the bundled tools)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath pkg/RipNamer/RipNamer.exe -ArgumentList "--ohne-browser" -PassThru
           $ok = $false
           for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
             Start-Sleep -Seconds 2
             try { $r = Invoke-WebRequest -Uri http://127.0.0.1:8765/api/start -UseBasicParsing; $ok = $r.StatusCode -eq 200 } catch {}
           }
-          Stop-Process -Id $p.Id -Force
-          if (-not $ok) { throw "RipNamer.exe did not start" }
+          if (-not $ok) { Stop-Process -Id $p.Id -Force; throw "RipNamer.exe did not start" }
           Write-Host $r.Content
+          $s = Invoke-WebRequest -Uri http://127.0.0.1:8765/api/setup -UseBasicParsing
+          Stop-Process -Id $p.Id -Force
+          $setup = $s.Content | ConvertFrom-Json
+          $setup | ForEach-Object { Write-Host ("{0,-25} {1,-6} {2}" -f $_.name, $_.ok, $_.details) }
+          foreach ($n in "MKVToolNix", "Tesseract-OCR", "ffmpeg") {
+            $x = $setup | Where-Object { $_.name -eq $n }
+            if (-not $x.ok) { throw "$n not found in the package" }
+          }
+          Remove-Item pkg/RipNamer/data -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Source code of the bundled GPL/LGPL programs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory src | Out-Null
+          # MKVToolNix: "mkvmerge v88.0 ('…') 64-bit" -> mkvtoolnix-88.0.tar.xz
+          if ($env:VMKV -match "v(\d+\.\d+(\.\d+)?)") {
+            Invoke-WebRequest "https://mkvtoolnix.download/sources/mkvtoolnix-$($Matches[1]).tar.xz" -OutFile "src/mkvtoolnix-$($Matches[1]).tar.xz"
+          } else { throw "MKVToolNix version unknown: $env:VMKV" }
+          # FFmpeg: "ffmpeg version N-12345-gabcdef0-20261208 …" -> source at commit abcdef0
+          if ($env:VFF -match "-g([0-9a-f]{7,40})") {
+            Invoke-WebRequest "https://github.com/FFmpeg/FFmpeg/archive/$($Matches[1]).tar.gz" -OutFile "src/ffmpeg-$($Matches[1]).tar.gz"
+          } else { throw "FFmpeg commit unknown: $env:VFF" }
+          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/archive/refs/heads/master.zip" -OutFile "src/FFmpeg-Builds-scripts.zip"
+          "Source code of the GPL/LGPL programs bundled with RipNamer $env:VERSION (see THIRD_PARTY_NOTICES.md)." | Out-File src/README.txt -Encoding utf8
+          Compress-Archive -Path src/* -DestinationPath "RipNamer-v$env:VERSION-third-party-sources.zip"
 
       - name: Package
         shell: pwsh
         run: |
-          $name = "RipNamer-${{ github.ref_name }}-windows"
-          New-Item -ItemType Directory $name | Out-Null
-          Copy-Item dist/RipNamer.exe $name/
-          Copy-Item README.md, README.de.md, CHANGELOG.md, CHANGELOG.de.md, LICENSE $name/
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          $name = "RipNamer-v$env:VERSION-windows"
+          Compress-Archive -Path pkg/RipNamer -DestinationPath "$name.zip"
           "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SRC=RipNamer-v$env:VERSION-third-party-sources.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-ChildItem *.zip | ForEach-Object { Write-Host ("{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
 
       - uses: actions/upload-artifact@v4
         with:
           name: RipNamer-windows
           path: ${{ env.ZIP }}
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RipNamer-third-party-sources
+          path: ${{ env.SRC }}
+
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ZIP }}
+          files: |
+            ${{ env.ZIP }}
+            ${{ env.SRC }}

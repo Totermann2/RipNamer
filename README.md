@@ -42,7 +42,7 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **🎬 Movies (BETA, untested)** – separate tab: finds the main movie of a disc via TMDB runtime (and subtitles if several titles fit), names it `Title (Year) [tmdbid-X]` for Jellyfin and moves the rest to `extras/`. Work in progress, use at your own risk
 - **Subtitles as .srt** – the subtitles read from the disc are saved as `… - S01E01 - Title.en.srt` next to the episode with the button **📝 Create .srt**, so Jellyfin can show text subtitles instead of burning image subtitles into the picture. Files the scan read completely anyway get their .srt automatically (setting `srt_speichern`). Subtitle files next to a renamed file move along
 - **TheDiscDB check** – the result is compared with [TheDiscDB](https://thediscdb.com) (which disc title is which episode); differences are marked "uncertain" (setting `discdb`, no account needed)
-- **Windows EXE** – each release has a `RipNamer.exe` that needs no Python installation
+- **Windows package** – each release has a ready-to-use package: `RipNamer.exe` opens in its own window (no console), FFmpeg, MKVToolNix and Tesseract are included – nothing else to install
 - **Portable** – everything (settings, cache, logs) lives in the program folder. Delete the folder and it's gone completely
 - API keys and password are **encrypted with Windows DPAPI** (optional)
 
@@ -78,7 +78,7 @@ A real season (24 DVD episodes over the network) takes about 80 seconds in quick
 | ffmpeg *(optional)* | quick mode | `winget install Gyan.FFmpeg` |
 | VLC *(optional)* | "▶ Play" button | `winget install VideoLAN.VLC` |
 
-The **Setup** tab of the app checks all of these and shows download links and commands.
+With the Windows package (1.13+) you only need the table above when running from source. The **Setup** tab of the app checks all of these and shows download links and commands.
 
 Developed and tested on Windows. The core works on Linux/macOS as well (paths in the settings must be adjusted; encryption is Windows-only).
 
@@ -96,7 +96,7 @@ Enter them on the **Settings** tab and press **Test connection** – tests never
 
 ## Installation
 
-**Easiest: the EXE.** Download `RipNamer-…-windows.zip` from the [latest release](../../releases/latest), unzip it into a folder of your choice and double-click `RipNamer.exe`. No Python needed – MKVToolNix, Tesseract and ffmpeg still have to be installed (steps 3 and 5 below). Settings and data are stored next to the EXE.
+**Easiest: the Windows package.** Download `RipNamer-…-windows.zip` from the [latest release](../../releases/latest), unzip it into a folder of your choice and double-click `RipNamer.exe`. Nothing else to install (from 1.13): Python, FFmpeg, MKVToolNix and Tesseract (English + German) are included, the window uses WebView2 from Windows 10/11. Settings and data are stored next to the EXE. Licenses of the bundled programs: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 **Or run it from source:**
 
@@ -213,7 +213,7 @@ This product uses the [TMDB](https://www.themoviedb.org/) API but is not endorse
 Disc data from [TheDiscDB](https://thediscdb.com) ([data repository](https://github.com/TheDiscDb/data), MIT license).
 Subtitles are provided by [SubDL](https://subdl.com), [Gestdown](https://www.gestdown.info) / Addic7ed,
 [SubSource](https://subsource.net) and [OpenSubtitles](https://www.opensubtitles.com).
-Uses [MKVToolNix](https://mkvtoolnix.download), [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) and [FFmpeg](https://ffmpeg.org).
+Uses [MKVToolNix](https://mkvtoolnix.download), [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) and [FFmpeg](https://ffmpeg.org) – bundled in the Windows package under their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Please respect the terms of use of these services.
 
 ## License

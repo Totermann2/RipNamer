@@ -52,7 +52,7 @@ try:
 except ImportError:
     sys.exit("Missing: Pillow  ->  pip install requests pillow")
 
-VERSION = "1.12"
+VERSION = "1.13"
 if getattr(sys, "frozen", False):   # als RipNamer.exe gestartet (PyInstaller)
     SKRIPT_ORDNER = Path(sys.executable).resolve().parent          # Daten und config.ini neben der EXE
     RESSOURCEN_ORDNER = Path(getattr(sys, "_MEIPASS", SKRIPT_ORDNER))  # app.html und assets aus der EXE
@@ -60,6 +60,21 @@ else:
     SKRIPT_ORDNER = Path(__file__).resolve().parent
     RESSOURCEN_ORDNER = SKRIPT_ORDNER
 CONFIG_DATEI = SKRIPT_ORDNER / "config.ini"
+# Mitgelieferte Programme (Windows-Paket): tools/ffmpeg, tools/mkvtoolnix, tools/tesseract neben der EXE
+TOOLS_ORDNER = [SKRIPT_ORDNER / "tools", RESSOURCEN_ORDNER / "tools"]
+
+# Ohne Konsolenfenster (RipNamer.exe) gibt es kein stdout – Ausgaben gehen dann nur ins Protokoll
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+if os.name == "nt":
+    # ffmpeg, Tesseract und mkvextract sollen kein schwarzes Fenster aufblitzen lassen
+    class _OhneFenster(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("creationflags", 0x08000000)   # CREATE_NO_WINDOW
+            super().__init__(*args, **kwargs)
+    subprocess.Popen = _OhneFenster
 DATEN_ORDNER = SKRIPT_ORDNER / "data"           # alles, was das Programm selbst anlegt
 CACHE_ORDNER = DATEN_ORDNER / "cache"           # Untertitel (subs/) und OCR-Ergebnisse (ocr/)
 TESSDATA_ORDNER = DATEN_ORDNER / "tessdata"     # selbst heruntergeladene Tesseract-Sprachpakete
@@ -294,8 +309,27 @@ def config_schreiben(werte, verschluesseln=True):
     CONFIG_DATEI.write_text("\n".join(zeilen) + "\n", encoding="utf-8")
 
 
+def mitgeliefert(name):
+    """Pfad eines mitgelieferten Programms (tools/<name>.exe oder tools/<unterordner>/<name>.exe) oder None."""
+    for t in TOOLS_ORDNER:
+        if not t.is_dir():
+            continue
+        for k in [t / (name + ".exe"), t / name] + [u / (name + ".exe") for u in sorted(t.iterdir()) if u.is_dir()] \
+                + [u / "bin" / (name + ".exe") for u in sorted(t.iterdir()) if u.is_dir()]:
+            if k.is_file():
+                return k
+    return None
+
+
+def _pfad_merken(name, pfad):
+    """Mitgeliefertes Tesseract: Sprachdateien liegen in tools/tesseract/tessdata."""
+    if name == "tesseract" and pfad and mitgeliefert("tesseract") and Path(pfad) == mitgeliefert("tesseract"):
+        os.environ["TESSDATA_PREFIX"] = str(Path(pfad).parent / "tessdata")
+    return pfad
+
+
 def finde_programm(name, ordner=""):
-    """Sucht ein Programm im angegebenen Ordner oder im PATH."""
+    """Sucht ein Programm im angegebenen Ordner, unter den mitgelieferten Programmen oder im PATH."""
     kandidaten = []
     if ordner:
         p = Path(ordner)
@@ -303,9 +337,11 @@ def finde_programm(name, ordner=""):
             kandidaten.append(p)
         else:
             kandidaten += [p / name, p / (name + ".exe")]
+    if mitgeliefert(name):
+        kandidaten.append(mitgeliefert(name))
     for k in kandidaten:
         if k.exists():
-            return str(k)
+            return _pfad_merken(name, str(k))
     gefunden = shutil.which(name)
     if gefunden:
         return gefunden
@@ -318,12 +354,14 @@ def finde_programm_optional(name, pfad=""):
     if pfad:
         p = Path(pfad)
         kandidaten += [p] if p.suffix else [p / name, p / (name + ".exe")]
+    if mitgeliefert(name):
+        kandidaten.append(mitgeliefert(name))
     lokal = os.environ.get("LOCALAPPDATA")
     if lokal:
         kandidaten.append(Path(lokal) / "Microsoft" / "WinGet" / "Links" / (name + ".exe"))
     for k in kandidaten:
         if k.is_file():
-            return str(k)
+            return _pfad_merken(name, str(k))
     return shutil.which(name)
 
 
