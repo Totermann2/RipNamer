@@ -1613,6 +1613,77 @@ def srt_ende_minuten(roh):
     return max(int(h) * 60 + int(m) + int(s_) / 60 for h, m, s_ in zeiten)
 
 
+_SRT_ZEIT = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{1,3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{1,3})")
+
+
+def srt_bloecke(roh):
+    """[(start_s, ende_s, text)] aus einer .srt (robust auch bei Leerzeilen zwischen den Textzeilen)."""
+    roh = roh.replace("\ufeff", "").replace("\r", "")
+    treffer = list(_SRT_ZEIT.finditer(roh))
+    aus = []
+    for k, m in enumerate(treffer):
+        g = [int(x) for x in m.groups()]
+        start = g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 10 ** len(m.group(4))
+        ende = g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 10 ** len(m.group(8))
+        stueck = roh[m.end():treffer[k + 1].start() if k + 1 < len(treffer) else len(roh)]
+        zeilen = [z.strip() for z in stueck.split("\n") if z.strip()]
+        if k + 1 < len(treffer) and zeilen and zeilen[-1].isdigit():
+            zeilen.pop()   # Nummer des nächsten Blocks
+        aus.append((start, ende, "\n".join(zeilen)))
+    return aus
+
+
+def _srt_bauen(bloecke):
+    def z(t):
+        ms = int(round(t * 1000))
+        return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+    return "\n".join(f"{i}\n{z(a)} --> {z(b)}\n{t}\n" for i, (a, b, t) in enumerate(bloecke, 1))
+
+
+def doppel_referenzen_teilen(cache, episoden, laufzeiten):
+    """Manche Quellen liefern für eine Doppelfolge (z. B. Finale, zusammen ausgestrahlt) EINEN Untertitel
+    über beide Folgen – unter Folge N, oft auch unter N+1. Dann passen beide Dateien zu N. Ist der
+    Untertitel von N so lang wie N und N+1 zusammen (laut TMDB), wird er an der größten Pause um das Ende
+    von N herum geteilt: erste Hälfte -> N, zweite -> N+1. Gibt [(N, N+1)] der geteilten Folgen zurück."""
+    geteilt = []
+    for a in sorted(episoden):
+        b = a + 1
+        la, lb = laufzeiten.get(a), laufzeiten.get(b)
+        if b not in episoden or not la or not lb or not cache.hat(a):
+            continue
+        roh_a = cache.pfad(a).read_text(encoding="utf-8")
+        ende = srt_ende_minuten(roh_a)
+        if not ende or ende < la * 1.5 or abs(ende - (la + lb)) > 0.25 * (la + lb):
+            continue
+        if cache.hat(b):   # N+1 vorhanden: nur teilen, wenn es derselbe lange Untertitel ist
+            roh_b = cache.pfad(b).read_text(encoding="utf-8")
+            if (aehnlichkeit(bigramme(srt_zu_text(roh_a)), bigramme(srt_zu_text(roh_b))) < AEHNLICH_GRENZE
+                    or (srt_ende_minuten(roh_b) or 0) < lb * 1.5):
+                continue
+        bloecke = srt_bloecke(roh_a)
+        # Grenze ungefähr dort, wo N im Verhältnis der Laufzeiten endet; genau an der größten Pause ±3 min
+        mitte = ende * 60 * la / (la + lb)
+        von, bis = mitte - 180, mitte + 180
+        pausen = [(bloecke[i + 1][0] - bloecke[i][1], i) for i in range(len(bloecke) - 1)
+                  if von <= bloecke[i][1] <= bis]
+        if not pausen:
+            continue
+        _, i = max(pausen)
+        teil1, teil2 = bloecke[:i + 1], bloecke[i + 1:]
+        if len(teil1) < 50 or len(teil2) < 50:
+            continue
+        sicherung = cache.ordner / "doppel"
+        sicherung.mkdir(exist_ok=True)
+        (sicherung / f"E{a:02d}-E{b:02d}.srt").write_text(roh_a, encoding="utf-8")
+        cache.pfad(a).write_text(_srt_bauen(teil1), encoding="utf-8")
+        cache.pfad(b).write_text(_srt_bauen(teil2), encoding="utf-8")
+        t = teil1[-1][1]
+        info(f"  Reference subtitle E{a:02d} covers E{a:02d} and E{b:02d} together ({ende:.0f} min, double episode)"
+             f" – split at {int(t // 60)}:{int(t % 60):02d}")
+        geteilt.append((a, b))
+    return geteilt
+
+
 def referenzen_pruefen(cache, episoden, laufzeiten=None):
     """Sucht Vergleichs-Untertitel, die fast gleich sind (z. B. falsch beschriftete Downloads:
     'E10' enthält in Wirklichkeit E08). Gibt (zu_verwerfen [ep], hinweise [dict]) zurück.
@@ -2328,16 +2399,16 @@ def untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden):
             except Exception as e:
                 info(f"  Source skipped because of an error: {ohne_schluessel(e)}")
 
+    try:
+        d = tmdb._get(f"/tv/{tmdb_id}/season/{staffel}")
+        laufzeiten = {e["episode_number"]: e["runtime"] for e in d.get("episodes", []) if e.get("runtime")}
+    except Exception:
+        laufzeiten = {}
+    doppel_referenzen_teilen(cache, episoden, laufzeiten)   # schon gespeicherte Doppelfolgen-Untertitel
     laden()
     # Falsch beschriftete Downloads finden (z. B. 'E10' enthält E08) und durch andere Quellen ersetzen
-    laufzeiten = None
     for _runde in range(3):
-        if laufzeiten is None:
-            try:
-                d = tmdb._get(f"/tv/{tmdb_id}/season/{staffel}")
-                laufzeiten = {e["episode_number"]: e["runtime"] for e in d.get("episodes", []) if e.get("runtime")}
-            except Exception:
-                laufzeiten = {}
+        doppel_referenzen_teilen(cache, episoden, laufzeiten)
         verwerfen, hinweise = referenzen_pruefen(cache, episoden, laufzeiten)
         if not verwerfen:
             cache.hinweise += [h for h in hinweise if h["art"] == "unklar"]

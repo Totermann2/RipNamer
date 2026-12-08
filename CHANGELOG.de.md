@@ -9,6 +9,9 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 ### Neu
 - **Fortschrittsbalken beim Umbenennen**: Umbenennen, Rückgängig und „Fertig“ beim Prüfen zeigen ein Fortschrittsfenster, damit man sieht, dass etwas passiert. Ein zweiter Klick startet keinen zweiten Durchgang mehr.
 
+### Behoben
+- **Doppelfolgen in den Vergleichs-Untertiteln**: Manche Quellen liefern einen Untertitel über zwei zusammen ausgestrahlte Folgen (z. B. The Big Bang Theory S12E23 + E24). Dann passten beide Dateien zu E23, und E24 galt als falsch. So ein Untertitel (so lang wie beide Folgen zusammen laut TMDB) wird jetzt an der Pause zwischen den Teilen geteilt.
+
 ### Geändert
 - **Schneller bei gleicher Genauigkeit**:
   - Der Zwischenspeicher der erkannten Untertitel übersteht jetzt Umbenennen und Verschieben: Er richtet sich nach dem Dateiinhalt (Größe, Datum, erste 64 KB) statt nach dem Pfad. Eine Serie direkt nach dem Umbenennen zu prüfen, liest also nicht mehr alles neu. Vorhandene Einträge werden automatisch übernommen.
