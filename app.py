@@ -1594,6 +1594,26 @@ class Handler(BaseHTTPRequestHandler):
             self._fehler(e)
 
 
+def fenster_oeffnen(url):
+    """Öffnet die Oberfläche in einem eigenen Browserfenster (nicht nur als neuer Tab).
+    Windows: Chrome, Edge oder Firefox mit „neues Fenster“; sonst der Standardbrowser."""
+    if os.name == "nt":
+        orte = [os.environ.get(v, "") for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+        kandidaten = [(r"Google\Chrome\Application\chrome.exe", "--new-window"),
+                      (r"Microsoft\Edge\Application\msedge.exe", "--new-window"),
+                      (r"Mozilla Firefox\firefox.exe", "-new-window")]
+        for rel, schalter in kandidaten:
+            for ort in orte:
+                exe = os.path.join(ort, rel) if ort else ""
+                if exe and os.path.isfile(exe):
+                    try:
+                        subprocess.Popen([exe, schalter, url])
+                        return
+                    except OSError as e:
+                        su.log(f"Browser {exe} ließ sich nicht starten: {e}")
+    webbrowser.open_new(url)
+
+
 def main():
     su.protokoll_starten("Oberfläche gestartet")
     su.alte_daten_uebernehmen()
@@ -1608,7 +1628,7 @@ def main():
     print("Dieses Fenster offen lassen. Zum Beenden: Fenster schließen oder in der Oberfläche 'Beenden'.")
     threading.Thread(target=os_kontingent_abfragen, daemon=True).start()
     if "--ohne-browser" not in sys.argv:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.8, lambda: fenster_oeffnen(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
