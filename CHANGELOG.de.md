@@ -4,6 +4,13 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 
 🇬🇧 English version: [CHANGELOG.md](CHANGELOG.md)
 
+## 1.11 – noch nicht veröffentlicht
+
+### Neu
+- **Untertitel als .srt neben der Folge**: Die Untertitel, die RipNamer von der Disc liest (DVD- und Blu-ray-Bilduntertitel per Texterkennung, Text-Untertitel direkt), werden beim Umbenennen als `Serie - S01E01 - Titel.en.srt` neben die Folge gelegt. Jellyfin kann dann Text-Untertitel zeigen, statt die Bild-Untertitel ins Bild einzubrennen. Dafür wird jede erkannte Folge beim Scan einmal ganz gelesen (wird zwischengespeichert). Abschaltbar (`srt_speichern`). „Rückgängig“ löscht die .srt wieder.
+- **Untertitel-Dateien wandern mit**: Wird eine Datei umbenannt (auch im Reiter *Prüfen*), werden Untertitel-Dateien daneben (`Name.en.srt`, `Name.srt` …) mit umbenannt.
+- **TheDiscDB als zusätzliche Kontrolle**: Nach dem Scan werden die Dateien mit [TheDiscDB](https://thediscdb.com) verglichen, einer freien Datenbank, die für viele Discs weiß, welcher Titel welche Folge ist. RipNamer findet die passende Ausgabe über die genaue Länge der Titel. Nennt TheDiscDB eine andere Folge, wird die Datei als „unsicher“ markiert und bleibt liegen, bis du auswählst; nicht erkannte Dateien bekommen einen Vorschlag. Eine Zeile über der Tabelle zeigt das Ergebnis. Kein Konto nötig, die Daten kommen aus dem öffentlichen GitHub-Repository (14 Tage zwischengespeichert). Bisher stehen vor allem US-Blu-rays drin. Abschaltbar (`discdb`).
+
 ## 1.10 – 08.12.2026
 
 ### Neu

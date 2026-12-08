@@ -4,6 +4,13 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `s
 
 🇩🇪 Deutsche Version: [CHANGELOG.de.md](CHANGELOG.de.md)
 
+## 1.11 – unreleased
+
+### New
+- **Subtitles saved as .srt next to the episode**: the subtitles RipNamer reads from the disc (DVD and Blu-ray image subtitles via OCR, text subtitles directly) are saved as `Series - S01E01 - Title.en.srt` next to the episode when renaming. Jellyfin can then show text subtitles instead of burning the image subtitles into the picture. For this, every recognised episode is read completely once during the scan (cached). Can be switched off (`srt_speichern`). "Undo" deletes the .srt files again.
+- **Subtitle files move along**: when a file is renamed (also in the *Check* tab), subtitle files next to it (`Name.en.srt`, `Name.srt`, …) are renamed with it.
+- **TheDiscDB as an extra check**: after the scan, the files are compared with [TheDiscDB](https://thediscdb.com), a free community database that knows for many discs which title is which episode. RipNamer finds the matching release by the exact length of the titles. If TheDiscDB names a different episode, the file is marked "uncertain" and left alone until you choose; files RipNamer could not detect get a suggestion. A line above the table shows the result. No account needed; data comes from the public GitHub repository (cached for 14 days). Mostly US Blu-rays are listed so far. Can be switched off (`discdb`).
+
 ## 1.10 – 2026-12-08
 
 ### New

@@ -380,6 +380,15 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
                                                                  "Comparing extras with the specials …")),
         bericht=bericht)
     bericht["ref_hinweise"] = getattr(ut_cache, "hinweise", [])
+    phase("discdb")
+    fortschritt(0, 0, "", L("Vergleiche mit TheDiscDB …", "Checking TheDiscDB …"))
+    bericht["discdb"] = su.discdb_abgleichen(Z.cfg, tmdb_id, serienname, staffel, ergebnisse)
+    if su.srt_aktiv(Z.cfg):
+        phase("srt")
+        bericht["srt"] = su.srt_vorbereiten(
+            Z.cfg, ergebnisse,
+            fortschritt=lambda i, n, name: fortschritt(i, n, name, L("Untertitel als .srt vorbereiten …",
+                                                                     "Preparing subtitles as .srt …")))
     return ergebnisse, specials, len(referenzen), bericht
 
 
@@ -411,6 +420,7 @@ def ergebnisse_json():
             "status": e["status"], "score": round(e["score"], 4), "abstand": round(e["abstand"], 4),
             "quelle": e["quelle"], "hinweis": e["hinweis"], "dauer": round(e["dauer"], 1), "zeit": e.get("zeit", 0),
             "top": [[ep, round(v, 4)] for ep, v in e["top"]],
+            "discdb": e.get("discdb"), "srt": bool(e.get("srt")),
         })
     return aus
 
@@ -484,9 +494,19 @@ def umbenennen(zuordnung, in_staffelordner=True):
     plan = _plan_bauen(Z.ordner, zuordnung, Z.serie["name"], Z.staffel, titel, Z.specials, in_staffelordner,
                        extras_info()["extras_muster"], _datei_im_ordner)
     su.protokoll_starten(f"Oberfläche: umbenennen in {Z.ordner}")
-    erledigt = su.umbenennen_ausfuehren(Z.ordner, plan)
+    erledigt = su.umbenennen_ausfuehren(Z.ordner, plan, untertitel=_srt_quellen(Z.ordner, Z.ergebnisse, zuordnung),
+                                        srt_endung=su.srt_endung(Z.cfg))
     _namen_umstellen(dict(erledigt))
     return erledigt
+
+
+def _srt_quellen(ordner, ergebnisse, zuordnung):
+    """{Datei: vorbereitete .srt} für alle Dateien, die eine Folge oder ein Special werden."""
+    if not su.srt_aktiv(Z.cfg):
+        return {}
+    wahl = {z["datei"]: z.get("ep") for z in zuordnung}
+    return {e["datei"]: e["srt"] for e in ergebnisse or []
+            if e.get("srt") and wahl.get(su.relativ(ordner, e["datei"])) not in (None, "", "extras")}
 
 
 def _namen_umstellen(zuordnung_alt_neu):
@@ -625,7 +645,8 @@ def _ws_auto_umbenennen(x, ergebnisse, serienname, titel, specials):
         return ordner / rel
 
     plan = _plan_bauen(ordner, zuordnung, serienname, x["staffel"], titel, specials, in_staffel, muster, datei_von)
-    erledigt = dict(su.umbenennen_ausfuehren(ordner, plan))
+    erledigt = dict(su.umbenennen_ausfuehren(ordner, plan, untertitel=_srt_quellen(ordner, ergebnisse, zuordnung),
+                                             srt_endung=su.srt_endung(Z.cfg)))
     for e in ergebnisse:
         rel = su.relativ(ordner, e["datei"])
         if rel in erledigt:

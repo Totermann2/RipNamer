@@ -39,6 +39,8 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Queue** – add several seasons and let them run one after another (e.g. overnight). Optionally renames all safe matches right away, so only uncertain files are left for you
 - **Faster** – several files are read at the same time (setting `parallel`, default 3)
 - **Clear cache** – one button each for downloaded subtitles and recognised text (Settings tab), handy when something was detected wrongly
+- **Subtitles as .srt** – the subtitles read from the disc are saved as `… - S01E01 - Title.en.srt` next to the episode, so Jellyfin can show text subtitles instead of burning image subtitles into the picture (setting `srt_speichern`). Subtitle files next to a renamed file move along
+- **TheDiscDB check** – the result is compared with [TheDiscDB](https://thediscdb.com) (which disc title is which episode); differences are marked "uncertain" (setting `discdb`, no account needed)
 - **Windows EXE** – each release has a `RipNamer.exe` that needs no Python installation
 - **Portable** – everything (settings, cache, logs) lives in the program folder. Delete the folder and it's gone completely
 - API keys and password are **encrypted with Windows DPAPI** (optional)
@@ -157,6 +159,8 @@ All settings can be changed on the Settings tab; they are stored in `config.ini`
 | `parallel` | `3` | how many files are read at the same time (1–8) |
 | `specials_suchen` | `ja` | compare extras with the specials (season 0) on TMDB |
 | `specials_ordner` | `staffel` | where specials go: `staffel` = season folder, `season00` = own `Season 00` folder |
+| `srt_speichern` | `ja` | save the recognised subtitles as `.en.srt` next to the episode |
+| `discdb` | `ja` | compare the result with TheDiscDB |
 | `log_max_mb` | `500` | keep older logs in `data/logs/` up to this size in total (0 = only the last one) |
 | `player`, `tesseract`, `mkvtoolnix_ordner`, `ffmpeg` | | program paths (empty = search automatically) |
 
@@ -205,6 +209,7 @@ Each renamed folder gets a `rename_log.csv` that makes **Undo** possible.
 ## Credits
 
 This product uses the [TMDB](https://www.themoviedb.org/) API but is not endorsed or certified by TMDB.
+Disc data from [TheDiscDB](https://thediscdb.com) ([data repository](https://github.com/TheDiscDb/data), MIT license).
 Subtitles are provided by [SubDL](https://subdl.com), [Gestdown](https://www.gestdown.info) / Addic7ed,
 [SubSource](https://subsource.net) and [OpenSubtitles](https://www.opensubtitles.com).
 Uses [MKVToolNix](https://mkvtoolnix.download), [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) and [FFmpeg](https://ffmpeg.org).

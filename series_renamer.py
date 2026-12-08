@@ -51,7 +51,7 @@ try:
 except ImportError:
     sys.exit("Fehlt: Pillow  ->  pip install requests pillow")
 
-VERSION = "1.10"
+VERSION = "1.11"
 if getattr(sys, "frozen", False):   # als RipNamer.exe gestartet (PyInstaller)
     SKRIPT_ORDNER = Path(sys.executable).resolve().parent          # Daten und config.ini neben der EXE
     RESSOURCEN_ORDNER = Path(getattr(sys, "_MEIPASS", SKRIPT_ORDNER))  # app.html und assets aus der EXE
@@ -72,7 +72,8 @@ LOG_NAME_ALT = "umbenennen_log.csv"             # so hieß es in früheren Versi
 TMP_PREFIX = "__rename_"                        # Zwischenname beim Umbenennen
 EXTRAS_MUSTER = "Staffel {staffel} - Extras {nr}"  # Standardname für Extras ({nr} zweistellig)
 EXTRAS_ORDNER = "extras"                        # Jellyfin/Plex erkennen diesen Ordnernamen
-SPECIALS_ORDNER = "Season 00"                   # Jellyfin: Specials (Staffel 0) gehören in diesen Ordner
+SPECIALS_ORDNER = "Season 00"
+BEGLEIT_ENDUNGEN = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".sup")   # Untertitel neben einer Folge                   # Jellyfin: Specials (Staffel 0) gehören in diesen Ordner
 USER_AGENT = f"RipNamer v{VERSION}"
 
 CONFIG_VORLAGE = """\
@@ -136,6 +137,12 @@ specials_suchen = ja
 # Wohin erkannte Specials kommen: staffel = in den Staffelordner (bei der Staffel, zu der sie gehören),
 # season00 = in einen eigenen Ordner "Season 00" neben den Staffeln (offizielle Jellyfin-Empfehlung)
 specials_ordner = staffel
+# Erkannte Untertitel als .srt neben die Folge legen ("Folge.en.srt"). Jellyfin muss Bild-Untertitel dann nicht
+# ins Bild einbrennen. Kostet beim Scan etwas Zeit, weil jede erkannte Folge einmal ganz gelesen wird (ja/nein)
+srt_speichern = ja
+# Ergebnis mit TheDiscDB (thediscdb.com) vergleichen – dort steht für viele Blu-rays, welcher Titel welche Folge ist.
+# Abweichungen werden als „unsicher“ markiert (ja/nein)
+discdb = ja
 # Ältere Protokolle in data/logs aufheben – zusammen höchstens so viele MB
 log_max_mb = 500
 """
@@ -318,6 +325,10 @@ def finde_programm_optional(name, pfad=""):
     return shutil.which(name)
 
 
+def ist_ja(wert):
+    return str(wert or "").strip().lower() in ("ja", "yes", "1", "true", "on")
+
+
 def dateiname_sauber(text):
     text = re.sub(r'[<>:"/\\|?*]', "", text)
     text = re.sub(r"\s+", " ", text).strip().rstrip(".")
@@ -438,7 +449,7 @@ def zuordnen(scores):
 
 def lese_pgs(daten):
     """Zerlegt eine .sup-Datei in Anzeige-Sets. Gibt Liste von Bildbeschreibungen zurück:
-    [(pts, [(breite, hoehe, rle_bytes)], palette_dict)]"""
+    [pts, [(breite, hoehe, rle_bytes)], palette_dict, ende_pts oder None]"""
     pos, n = 0, len(daten)
     objekte, paletten = {}, {}
     pcs = None
@@ -488,14 +499,28 @@ def lese_pgs(daten):
                 teile = [objekte[o] for o in pcs["objekte"] if o in objekte]
                 signatur = tuple((id(t), t["v"]) for t in teile)
                 if teile and signatur != letzte_signatur:
-                    ergebnisse.append((pcs["pts"],
+                    if ergebnisse and ergebnisse[-1][3] is None:   # neues Bild ersetzt das vorige
+                        ergebnisse[-1][3] = pcs["pts"]
+                    ergebnisse.append([pcs["pts"],
                                        [(t["b"], t["h"], bytes(t["daten"])) for t in teile],
-                                       dict(paletten.get(pcs["palette"], {}))))
+                                       dict(paletten.get(pcs["palette"], {})), None])
                     letzte_signatur = signatur
             elif pcs is not None:
+                if ergebnisse and ergebnisse[-1][3] is None:       # leeres Bild = Untertitel ausblenden
+                    ergebnisse[-1][3] = pcs["pts"]
                 letzte_signatur = None
             pcs = None
     return ergebnisse
+
+
+def pgs_zeiten(sets):
+    """Start/Ende (Sekunden) der Anzeige-Sets aus lese_pgs. PTS läuft mit 90 kHz."""
+    zeiten = []
+    for pts, _, _, ende in sets:
+        start = pts / 90000
+        stopp = ende / 90000 if ende is not None and ende > pts else start + 3
+        zeiten.append((start, min(stopp, start + 10)))
+    return zeiten
 
 
 def rle_dekodieren(b, h, rle):
@@ -580,6 +605,49 @@ def lese_idx_palette(text):
         except ValueError:
             farben.append((0, 0, 0))
     return (farben + [(0, 0, 0)] * 16)[:16]
+
+
+def lese_idx_zeiten(text):
+    """Startzeiten (Sekunden) der Untertitel aus der .idx-Datei – in derselben Reihenfolge wie die Pakete."""
+    zeiten = []
+    for m in re.finditer(r"^timestamp:\s*(-?)(\d+):(\d+):(\d+):(\d+)", text, re.M | re.I):
+        wert = int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4)) + int(m.group(5)) / 1000
+        zeiten.append(-wert if m.group(1) else wert)
+    return zeiten
+
+
+def spu_zeiten(spu):
+    """(Beginn, Ende) relativ zum Paket in Sekunden aus den SPU-Steuerbefehlen; Ende None, wenn unbekannt."""
+    if len(spu) < 4:
+        return 0.0, None
+    pos, gesehen = struct.unpack(">H", spu[2:4])[0], set()
+    beginn, ende = 0.0, None
+    while pos + 4 <= len(spu) and pos not in gesehen:
+        gesehen.add(pos)
+        verzoegerung = struct.unpack(">H", spu[pos:pos + 2])[0] * 1024 / 90000
+        naechste = struct.unpack(">H", spu[pos + 2:pos + 4])[0]
+        i = pos + 4
+        while i < len(spu):
+            cmd = spu[i]
+            i += 1
+            if cmd == 0xFF:
+                break
+            elif cmd == 0x01:
+                beginn = verzoegerung
+            elif cmd == 0x02:
+                ende = verzoegerung
+            elif cmd in (0x03, 0x04):
+                i += 2
+            elif cmd == 0x05:
+                i += 6
+            elif cmd == 0x06:
+                i += 4
+            elif cmd != 0x00:
+                break
+        if naechste == pos:
+            break
+        pos = naechste
+    return beginn, ende
 
 
 def vobsub_pakete(daten):
@@ -748,31 +816,79 @@ def spu_dekodieren(spu, palette16):
 OCR_UMGEBUNG = {**os.environ, "OMP_THREAD_LIMIT": "1"}
 
 
-def ocr_bilder(bilder, tesseract, sprache3, pro_aufruf=12):
-    """Mehrere Untertitelbilder untereinander auf ein Blatt legen und gemeinsam erkennen."""
-    texte = []
+def ocr_bilder_einzeln(bilder, tesseract, sprache3, pro_aufruf=12):
+    """Mehrere Untertitelbilder untereinander auf ein Blatt legen und gemeinsam erkennen (schnell).
+    Über die Wortpositionen (Tesseract-TSV) wird der Text wieder den einzelnen Bildern zugeordnet.
+    Gibt eine Liste mit einem Text pro Bild zurück."""
+    ergebnis = []
     for start in range(0, len(bilder), pro_aufruf):
         gruppe = bilder[start:start + pro_aufruf]
         rand = 25
         breite = max(i.width for i in gruppe) + 2 * rand
         hoehe = sum(i.height + rand for i in gruppe) + rand
         blatt = Image.new("L", (breite, hoehe), 255)
-        y = rand
+        bereiche, y = [], rand
         for i in gruppe:
             blatt.paste(i, (rand, y))
+            bereiche.append((y - rand / 2, y + i.height + rand / 2))
             y += i.height + rand
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             blatt.save(tmp, "PNG")
             tmp_pfad = tmp.name
         try:
-            r = subprocess.run([tesseract, tmp_pfad, "stdout", "-l", sprache3, "--psm", "6"], env=OCR_UMGEBUNG,
-                               capture_output=True, text=True, encoding="utf-8", errors="ignore")
+            r = subprocess.run([tesseract, tmp_pfad, "stdout", "-l", sprache3, "--psm", "6", "tsv"],
+                               env=OCR_UMGEBUNG, capture_output=True, text=True, encoding="utf-8", errors="ignore")
             if r.returncode != 0 and not r.stdout:
                 raise RuntimeError(r.stderr.strip()[:300])
-            texte.append(r.stdout)
         finally:
             os.unlink(tmp_pfad)
-    return "\n".join(texte)
+        zeilen = [{} for _ in gruppe]   # pro Bild: (block, absatz, zeile) -> [Wörter], Reihenfolge bleibt
+        for zeile in r.stdout.splitlines()[1:]:
+            teile = zeile.split("\t")
+            if len(teile) < 12 or teile[0] != "5" or not teile[11].strip():
+                continue
+            try:
+                mitte = int(teile[7]) + int(teile[9]) / 2
+            except ValueError:
+                continue
+            nr = next((k for k, (o, u) in enumerate(bereiche) if o <= mitte < u), None)
+            if nr is not None:
+                zeilen[nr].setdefault((teile[2], teile[3], teile[4]), []).append(teile[11])
+        ergebnis += ["\n".join(" ".join(w) for w in z.values()) for z in zeilen]
+    return ergebnis
+
+
+def ocr_bilder(bilder, tesseract, sprache3, pro_aufruf=12):
+    """Text aller Untertitelbilder (für den Vergleich)."""
+    return "\n".join(t for t in ocr_bilder_einzeln(bilder, tesseract, sprache3, pro_aufruf) if t)
+
+
+def srt_zeit(sek):
+    ms = max(0, int(round(sek * 1000)))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def ocr_aufraeumen(text):
+    """Typische Tesseract-Fehler in Untertiteln: senkrechter Strich statt großem I."""
+    text = re.sub(r"(?<![A-Za-z0-9])\|(?![A-Za-z0-9])", "I", text)
+    text = re.sub(r"(?<=\s)\|(?=[a-z'])|^\|(?=[a-z'])", "I", text, flags=re.M)
+    text = re.sub(r"\bl(?=['’](m|ll|ve|d)\b)", "I", text)          # l'm -> I'm
+    text = re.sub(r"(?<![\w'’])l(?=\s)", "I", text)                  # einzelnes l -> I
+    return text.strip()
+
+
+def srt_bauen(eintraege):
+    """eintraege: [(start_sek, ende_sek, text)] -> Inhalt einer .srt-Datei (leere Texte fallen weg)."""
+    bloecke, nr = [], 0
+    eintraege = sorted((e for e in eintraege if e[2] and e[2].strip()), key=lambda e: e[0])
+    for i, (start, ende, text) in enumerate(eintraege):
+        if i + 1 < len(eintraege):
+            ende = min(ende, eintraege[i + 1][0])   # nicht in den nächsten Untertitel hineinragen
+        if ende <= start:
+            ende = start + 1
+        nr += 1
+        bloecke.append(f"{nr}\n{srt_zeit(start)} --> {srt_zeit(ende)}\n{ocr_aufraeumen(text)}\n")
+    return "\n".join(bloecke)
 
 
 # --------------------------------------------------------------------------- #
@@ -791,6 +907,7 @@ class MkvLeser:
         self.schnell_minuten = cfg.getfloat("allgemein", "schnell_minuten", fallback=3)
         self.gruendlich = cfg.get("allgemein", "gruendlich", fallback="nein").strip().lower() in (
             "ja", "yes", "1", "true")
+        self.srt_aktiv = ist_ja(cfg.get("allgemein", "srt_speichern", fallback="ja"))
         (CACHE_ORDNER / "ocr").mkdir(parents=True, exist_ok=True)
         if not self.ffmpeg and not self.gruendlich:
             info("Hinweis: ffmpeg nicht gefunden – es wird immer die ganze Datei gelesen (langsamer).")
@@ -873,40 +990,59 @@ class MkvLeser:
             raise RuntimeError(f"mkvextract-Fehler: {r.stdout[-300:]}")
         return ziel, codec
 
-    def _text_aus_spur(self, ziel, codec, name):
-        """Erkennt den Text aller Untertitel in der Spurdatei."""
+    def _text_aus_spur(self, ziel, codec, name, mit_zeiten=False):
+        """Erkennt den Text aller Untertitel in der Spurdatei.
+        Gibt (text, quelle, anzahl, srt) zurück – srt nur mit mit_zeiten=True (sonst None)."""
         if codec == "S_HDMV/PGS":
             sets = lese_pgs(ziel.read_bytes())
-            bilder = [b for b in (pgs_bild(t, p) for _, t, p in sets) if b is not None]
-            log(f"  PGS: {len(sets)} Untertitel, {len(bilder)} lesbare Bilder")
+            alle = list(zip((pgs_bild(t, p) for _, t, p, _ in sets), pgs_zeiten(sets)))
+            log(f"  PGS: {len(sets)} Untertitel, {sum(1 for b, _ in alle if b is not None)} lesbare Bilder")
         elif codec == "S_VOBSUB":
             idx = ziel.with_suffix(".idx")
-            palette = lese_idx_palette(lese_textdatei(idx) if idx.exists() else "")
+            idx_text = lese_textdatei(idx) if idx.exists() else ""
+            palette = lese_idx_palette(idx_text)
             pakete = vobsub_pakete(ziel.read_bytes())
-            bilder = []
-            for spu in pakete:
+            starts = lese_idx_zeiten(idx_text)
+            if len(starts) != len(pakete):
+                if mit_zeiten:
+                    log(f"  VobSub: {len(starts)} Zeiten in der idx, aber {len(pakete)} Pakete – keine .srt möglich")
+                starts = [None] * len(pakete)
+            alle = []
+            for spu, t0 in zip(pakete, starts):
                 try:
                     b = spu_dekodieren(spu, palette)
                 except Exception as e:
                     log(f"  SPU-Fehler: {e}")
                     b = None
-                if b is not None:
-                    bilder.append(b)
-            log(f"  VobSub: {len(pakete)} Untertitel, {len(bilder)} lesbare Bilder, idx: {idx.exists()}")
+                zeit = None
+                if t0 is not None:
+                    beginn, ende = spu_zeiten(spu)
+                    zeit = (t0 + beginn, t0 + (ende if ende and ende > beginn else beginn + 3))
+                alle.append((b, zeit))
+            log(f"  VobSub: {len(pakete)} Untertitel, {sum(1 for b, _ in alle if b is not None)} lesbare Bilder, "
+                f"idx: {idx.exists()}")
         else:
-            text = srt_zu_text(lese_textdatei(ziel))
-            return text, "Textspur", len(text.splitlines())
+            roh = lese_textdatei(ziel)
+            text = srt_zu_text(roh)
+            srt = roh if mit_zeiten and codec == "S_TEXT/UTF8" else None
+            return text, "Textspur", len(text.splitlines()), srt
+        alle = [(b, z) for b, z in alle if b is not None]
+        bilder = [b for b, _ in alle]
         if not bilder:
-            return "", "OCR (0 Bilder)", 0
+            return "", "OCR (0 Bilder)", 0, None
         if os.environ.get("SERIEN_DEBUG_BILDER"):
             debug = DATEN_ORDNER / "debug_images"
             debug.mkdir(exist_ok=True)
             for i, b in enumerate(bilder[:5]):
                 b.save(debug / f"{name}_{i}.png")
         t0 = time.time()
-        text = ocr_bilder(bilder, self.tesseract, self.sprache3)
+        texte = ocr_bilder_einzeln(bilder, self.tesseract, self.sprache3)
+        text = "\n".join(t for t in texte if t)
         log(f"  OCR: {len(bilder)} Bilder in {time.time() - t0:.1f} s")
-        return text, f"OCR ({len(bilder)} Bilder)", len(bilder)
+        srt = None
+        if mit_zeiten and all(z is not None for _, z in alle):
+            srt = srt_bauen([(z[0], z[1], t) for (_, z), t in zip(alle, texte)])
+        return text, f"OCR ({len(bilder)} Bilder)", len(bilder), srt
 
     # ---- Hauptablauf pro Datei ----------------------------------------------
 
@@ -914,12 +1050,7 @@ class MkvLeser:
         """Stufe 1: nur die ersten Minuten lesen. Ist das Ergebnis eindeutig -> fertig.
         Stufe 2: ganze Datei, alle Untertitel.
         ist_eindeutig(text) -> (bool, beschreibung) entscheidet über Stufe 2."""
-        st = datei.stat()
-        # voller Pfad: gleichnamige Dateien in CD1 und CD2 (title_t00.mkv) dürfen sich nicht vermischen
-        basis = f"{Path(datei).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4"
-        cache_voll = CACHE_ORDNER / "ocr" / (hashlib.sha1((basis + "|voll").encode()).hexdigest() + ".txt")
-        cache_teil = CACHE_ORDNER / "ocr" / (hashlib.sha1(
-            (basis + f"|teil{self.schnell_minuten}").encode()).hexdigest() + ".txt")
+        cache_voll, cache_teil, cache_srt = self._cache_pfade(datei)
 
         if cache_voll.exists():
             log("  aus Cache (ganze Datei)")
@@ -946,7 +1077,7 @@ class MkvLeser:
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     ziel, _ = self._spur_holen(datei, spur, meta, tmp, minuten=self.schnell_minuten)
-                    text, quelle, anzahl = self._text_aus_spur(ziel, codec, datei.stem + "_teil")
+                    text, quelle, anzahl, _ = self._text_aus_spur(ziel, codec, datei.stem + "_teil")
                 cache_teil.write_text(text, encoding="utf-8")
                 ok, grund = ist_eindeutig(text) if ist_eindeutig else (True, "")
                 log(f"  Stufe 1: {anzahl} Untertitel, {len(text)} Zeichen, eindeutig={ok} {grund}")
@@ -959,15 +1090,48 @@ class MkvLeser:
                 log(traceback.format_exc())
 
         # Stufe 2: ganze Datei, alle Untertitel
+        text, quelle = self._ganz_lesen(datei, spur, cache_voll, cache_srt)
+        return text, f"ganze Datei, {quelle}"
+
+    def _cache_pfade(self, datei):
+        """Zwischenspeicher für eine Datei: ganzer Text, Anfang (Schnell-Modus), fertige .srt."""
+        st = datei.stat()
+        # voller Pfad: gleichnamige Dateien in CD1 und CD2 (title_t00.mkv) dürfen sich nicht vermischen
+        basis = f"{Path(datei).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4"
+        ocr = CACHE_ORDNER / "ocr"
+        return (ocr / (hashlib.sha1((basis + "|voll").encode()).hexdigest() + ".txt"),
+                ocr / (hashlib.sha1((basis + f"|teil{self.schnell_minuten}").encode()).hexdigest() + ".txt"),
+                ocr / (hashlib.sha1((basis + f"|srt|{self.sprache}").encode()).hexdigest() + ".srt"))
+
+    def _ganz_lesen(self, datei, spur, cache_voll, cache_srt):
+        """Ganze Untertitelspur lesen; schreibt den Text und (wenn eingeschaltet) die .srt in den Zwischenspeicher."""
+        codec = spur["properties"]["codec_id"]
         with tempfile.TemporaryDirectory() as tmp:
-            ziel, _ = self._spur_holen(datei, spur, meta, tmp)
-            text, quelle, anzahl = self._text_aus_spur(ziel, codec, datei.stem)
+            ziel, _ = self._spur_holen(datei, spur, None, tmp)
+            text, quelle, anzahl, srt = self._text_aus_spur(ziel, codec, datei.stem, mit_zeiten=self.srt_aktiv)
         if not text.strip():
             raise RuntimeError("Untertitelspur enthält keinen lesbaren Text")
         log(f"  Stufe 2: {anzahl} Untertitel, {len(text)} Zeichen")
         log(f"  erkannter Text (Anfang): {text[:300]!r}")
         cache_voll.write_text(text, encoding="utf-8")
-        return text, f"ganze Datei, {quelle}"
+        if srt:
+            cache_srt.write_text(srt, encoding="utf-8")
+        return text, quelle
+
+    def srt_holen(self, datei, meta):
+        """Pfad einer .srt (aus dem Zwischenspeicher) für die ganze Datei – liest die Spur, falls nötig, noch
+        einmal ganz. None, wenn sich keine .srt bauen lässt (z. B. ASS-Untertitel, fehlende Zeiten)."""
+        cache_voll, _, cache_srt = self._cache_pfade(datei)
+        if cache_srt.exists():
+            return cache_srt
+        spur = self.waehle_spur(meta)
+        if spur is None:
+            return None
+        if spur["properties"]["codec_id"] not in ("S_HDMV/PGS", "S_VOBSUB", "S_TEXT/UTF8"):
+            log(f"  {datei.name}: Untertitel-Format {spur['properties']['codec_id']} – keine .srt")
+            return None
+        self._ganz_lesen(datei, spur, cache_voll, cache_srt)
+        return cache_srt if cache_srt.exists() else None
 
 
 # --------------------------------------------------------------------------- #
@@ -1440,6 +1604,11 @@ def rueckgaengig(ordner):
             durchgaenge.append([z])
     geleert = []
     for gruppe in reversed(durchgaenge):
+        for z in gruppe:   # von RipNamer angelegte .srt (ohne alten Namen) wieder löschen
+            if not z["alt"] and (ordner / z["neu"]).is_file():
+                (ordner / z["neu"]).unlink()
+                info(f"  - {z['neu']}")
+        gruppe = [z for z in gruppe if z["alt"]]
         wandern = {z["neu"] for z in gruppe if (ordner / z["neu"]).exists()}
         plan = []
         for z in gruppe:
@@ -2015,6 +2184,287 @@ def ergebnis_aktion(e):
     if e.get("special"):
         return f"sp:{e['special']['nr']}"
     return "extras" if ist_extra_vorschlag(e) else None
+
+
+def srt_aktiv(cfg):
+    return ist_ja(cfg.get("allgemein", "srt_speichern", fallback="ja")) if cfg else False
+
+
+def srt_endung(cfg):
+    return f".{cfg.get('allgemein', 'sprache', fallback='en').strip() or 'en'}.srt"
+
+
+def srt_vorbereiten(cfg, ergebnisse, fortschritt=None, abbrechen=None):
+    """Für alle erkannten Folgen und Specials die Untertitel als .srt vorbereiten (Zwischenspeicher).
+    Dateien, die schon ganz gelesen wurden, kosten nichts; sonst wird die Spur einmal ganz gelesen.
+    Setzt e["srt"] (Pfad im Zwischenspeicher). Gibt die Anzahl der fertigen .srt zurück."""
+    if not srt_aktiv(cfg):
+        return 0
+    kandidaten = [e for e in ergebnisse if ergebnis_aktion(e) not in (None, "extras") or e.get("vorschlag")]
+    if not kandidaten:
+        return 0
+    leser = MkvLeser(cfg)
+    info(f"Untertitel als .srt vorbereiten: {len(kandidaten)} Dateien ...")
+
+    def arbeit(i):
+        e = kandidaten[i]
+        try:
+            return leser.srt_holen(e["datei"], leser.untersuchen(e["datei"]))
+        except Exception as ex:
+            log(f"  .srt für {e['datei'].name} fehlgeschlagen: {ex}")
+            return None
+
+    erg = parallel_ausfuehren(
+        list(range(len(kandidaten))), arbeit, anzahl_parallel(cfg), abbrechen=abbrechen,
+        fertig=(lambda nr, i: fortschritt(nr, len(kandidaten), kandidaten[i]["datei"].name)) if fortschritt else None)
+    n = 0
+    for i, e in enumerate(kandidaten):
+        if erg.get(i):
+            e["srt"] = str(erg[i])
+            n += 1
+    info(f"  {n} von {len(kandidaten)} .srt fertig")
+    return n
+
+
+# --------------------------------------------------------------------------- #
+#  TheDiscDB: welcher Titel auf welcher Disc ist welche Folge (zusätzliche Kontrolle)
+# --------------------------------------------------------------------------- #
+# Die Daten liegen frei (MIT-Lizenz) auf GitHub: github.com/TheDiscDb/data – eine JSON-Datei pro Disc mit
+# Länge und Größe jedes Titels und der Folge dahinter. Kein Konto, kein Schlüssel. Ordnerlisten kommen über
+# die GitHub-API (ohne Anmeldung 60 Abfragen pro Stunde – RipNamer braucht 2 pro Serie), die Dateien selbst
+# über raw.githubusercontent.com. Alles wird zwischengespeichert.
+
+DISCDB_API = "https://api.github.com/repos/TheDiscDb/data/git/trees/main:"
+DISCDB_RAW = "https://raw.githubusercontent.com/TheDiscDb/data/main/"
+DISCDB_ORDNER = CACHE_ORDNER / "discdb"
+DISCDB_TAGE = 14            # so lange gelten die gespeicherten Daten einer Serie
+DISCDB_TOLERANZ_SEK = 2     # Länge darf so viele Sekunden abweichen
+# Die Größe hilft nur bei gleich langen Titeln: wer beim Rippen Tonspuren weglässt, hat kleinere Dateien.
+
+
+def discdb_aktiv(cfg):
+    return ist_ja(cfg.get("allgemein", "discdb", fallback="ja")) if cfg else False
+
+
+def _discdb_get(url, json_antwort=True):
+    from urllib.parse import quote
+    teile = url.split("://", 1)
+    url = teile[0] + "://" + quote(teile[1], safe="/:?=&")
+    r = requests.get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}, timeout=30)
+    if r.status_code == 403 and "rate limit" in r.text.lower():
+        raise RuntimeError("GitHub-Limit erreicht (60 Abfragen pro Stunde) – später noch einmal")
+    r.raise_for_status()
+    return r.json() if json_antwort else r.text
+
+
+def _normal_name(text):
+    text = re.sub(r"\(\d{4}\)\s*$", "", text or "").lower().replace("&", "and")
+    text = re.sub(r"[^a-z0-9]+", "", text)
+    return text[3:] if text.startswith("the") else text
+
+
+def _discdb_dauer(text):
+    try:
+        teile = [int(x) for x in str(text).split(":")]
+    except ValueError:
+        return 0
+    sek = 0
+    for t in teile:
+        sek = sek * 60 + t
+    return sek
+
+
+def _discdb_serienordner(serienname, tmdb_id):
+    """Ordnername der Serie im Daten-Repo (z. B. "Game of Thrones (2011)") oder None."""
+    liste_pfad = DISCDB_ORDNER / "serien.json"
+    liste = _json_lesen(liste_pfad, {})
+    if not liste.get("namen") or time.time() - liste.get("zeit", 0) > 7 * 86400:
+        baum = _discdb_get(DISCDB_API + "data/series")
+        liste = {"zeit": time.time(), "namen": [t["path"] for t in baum.get("tree", []) if t.get("type") == "tree"]}
+        DISCDB_ORDNER.mkdir(parents=True, exist_ok=True)
+        _json_schreiben(liste_pfad, liste)
+    ziel = _normal_name(serienname)
+    if not ziel:
+        return None
+    gleich = [n for n in liste["namen"] if _normal_name(n) == ziel]
+    aehnlich = [n for n in liste["namen"] if n not in gleich and ziel in _normal_name(n)]
+    jahr = str(JAHRE.get(serienname) or "")
+    kandidaten = sorted(gleich, key=lambda n: jahr not in n) + aehnlich[:3]
+    for name in kandidaten[:5]:
+        try:
+            meta = _discdb_get(f"{DISCDB_RAW}data/series/{name}/metadata.json")
+        except Exception as e:
+            log(f"  TheDiscDB: {name}/metadata.json: {e}")
+            continue
+        if str((meta.get("ExternalIds") or {}).get("Tmdb") or "") == str(tmdb_id):
+            return name
+    return None
+
+
+def _discdb_disc_lesen(pfad):
+    """Eine discNN.json -> {name, format, titel: [{dauer, groesse, art, staffel, ep, name}]}"""
+    d = _discdb_get(DISCDB_RAW + pfad)
+    titel = []
+    for t in d.get("Titles") or []:
+        item = t.get("Item") or {}
+        try:
+            st = int(item.get("Season")) if item.get("Season") not in (None, "") else None
+            ep = int(item.get("Episode")) if item.get("Episode") not in (None, "") else None
+        except ValueError:
+            st = ep = None
+        titel.append({"dauer": _discdb_dauer(t.get("Duration")), "groesse": int(t.get("Size") or 0),
+                      "art": item.get("Type") or "", "staffel": st, "ep": ep, "name": item.get("Title") or "",
+                      "quelle": t.get("SourceFile") or ""})
+    return {"name": d.get("Name") or Path(pfad).stem, "format": d.get("Format") or "", "titel": titel}
+
+
+def discdb_serie(tmdb_id, serienname, neu_laden=False):
+    """Alle Ausgaben (Releases) einer Serie aus TheDiscDB – zwischengespeichert. None, wenn es keine gibt."""
+    pfad = DISCDB_ORDNER / f"{tmdb_id}.json"
+    daten = _json_lesen(pfad, None)
+    if daten and not neu_laden and time.time() - daten.get("zeit", 0) < DISCDB_TAGE * 86400:
+        return daten if daten.get("ordner") else None
+    ordner = _discdb_serienordner(serienname, tmdb_id)
+    daten = {"zeit": time.time(), "ordner": ordner, "releases": []}
+    if ordner:
+        baum = _discdb_get(DISCDB_API + f"data/series/{ordner}?recursive=1")
+        dateien = [t["path"] for t in baum.get("tree", []) if t.get("type") == "blob"]
+        releases = sorted({p.split("/")[0] for p in dateien if "/" in p})
+        auftraege = []
+        for rel in releases:
+            for p in sorted(p for p in dateien if p.startswith(rel + "/")):
+                if re.match(r"disc\d+\.json$", p.split("/")[-1]):
+                    auftraege.append((rel, f"data/series/{ordner}/{p}"))
+                elif re.match(r"disc\d+\.ref$", p.split("/")[-1]):
+                    auftraege.append((rel, "ref:" + f"data/series/{ordner}/{p}"))
+
+        def laden(auftrag):
+            rel, p = auftrag
+            try:
+                if p.startswith("ref:"):   # Verweis auf eine Disc einer anderen Ausgabe
+                    ref = _discdb_get(DISCDB_RAW + p[4:])
+                    p = f"data/{ref['releasePath']}/{ref['disc']}.json"
+                return _discdb_disc_lesen(p)
+            except Exception as e:
+                log(f"  TheDiscDB: {p}: {e}")
+                return None
+
+        discs = parallel_ausfuehren(auftraege, laden, 6)
+        for rel in releases:
+            info_rel = {}
+            try:
+                info_rel = _discdb_get(f"{DISCDB_RAW}data/series/{ordner}/{rel}/release.json")
+            except Exception:
+                pass
+            daten["releases"].append({
+                "slug": rel, "titel": info_rel.get("Title") or rel, "jahr": info_rel.get("Year"),
+                "discs": [discs[a] for a in auftraege if a[0] == rel and discs.get(a)]})
+    DISCDB_ORDNER.mkdir(parents=True, exist_ok=True)
+    _json_schreiben(pfad, daten)
+    return daten if ordner else None
+
+
+def discdb_zuordnen(dateien, releases):
+    """dateien: [(schluessel, dauer_sek, groesse_bytes)]. Sucht die Ausgabe, deren Titel am besten zu den
+    Dateien passen (Länge auf wenige Sekunden genau, Größe ungefähr). Gibt (release, {schluessel: titel}) zurück
+    oder (None, {})."""
+    beste, beste_zuordnung, beste_wert = None, {}, 0
+    lange = [d for d in dateien if d[1] >= 300]
+    for rel in releases:
+        alle = [(disc, t) for disc in rel["discs"] for t in disc["titel"] if t["dauer"]]
+        paare = []
+        for schluessel, dauer, groesse in dateien:
+            for nr, (disc, t) in enumerate(alle):
+                abw = abs(t["dauer"] - dauer)
+                if abw > DISCDB_TOLERANZ_SEK:
+                    continue
+                g_abw = abs(t["groesse"] - groesse) / max(t["groesse"], 1) if t["groesse"] and groesse else 0
+                paare.append((abw + min(g_abw, 1), schluessel, nr, dauer))
+        moeglich = {}   # alle Folgen, die von der Länge her passen würden (bei fast gleich langen Folgen mehrere)
+        for _, schluessel, nr, _ in paare:
+            t = alle[nr][1]
+            if t["art"] == "Episode" and t["ep"] is not None:
+                moeglich.setdefault(schluessel, set()).add((t["staffel"], t["ep"]))
+        zuordnung, belegt = {}, set()
+        for _, schluessel, nr, _ in sorted(paare):
+            if schluessel in zuordnung or nr in belegt:
+                continue
+            disc, t = alle[nr]
+            zuordnung[schluessel] = {**t, "disc": disc["name"], "format": disc["format"],
+                                     "moeglich": moeglich.get(schluessel, set())}
+            belegt.add(nr)
+        wert = sum(1 for s, d, _ in lange if s in zuordnung)
+        if wert > beste_wert:
+            beste, beste_zuordnung, beste_wert = rel, zuordnung, wert
+    # mindestens 2 lange Dateien und die Hälfte aller langen Dateien müssen passen
+    if not beste or beste_wert < 2 or beste_wert < len(lange) / 2:
+        return None, {}
+    return beste, beste_zuordnung
+
+
+def discdb_abgleichen(cfg, tmdb_id, serienname, staffel, ergebnisse, bericht=None):
+    """Vergleicht das Ergebnis mit TheDiscDB. Setzt je Datei e["discdb"] = {art, staffel, ep, name, disc, urteil}
+    mit urteil "gleich", "anders" (andere Folge – Datei wird auf „unsicher“ gesetzt), "hinweis" (Vorschlag für
+    eine nicht erkannte Datei) oder "info". Bei "anders" bleibt die Datei liegen, bis du eine Folge auswählst. bericht bekommt eine Zusammenfassung für die Oberfläche."""
+    bericht = bericht if bericht is not None else {}
+    if not discdb_aktiv(cfg):
+        return bericht
+    try:
+        daten = discdb_serie(tmdb_id, serienname)
+    except Exception as e:
+        log(f"TheDiscDB nicht erreichbar: {traceback.format_exc()}")
+        bericht.update(status="fehler", fehler=str(e))
+        info(f"TheDiscDB: nicht erreichbar ({e})")
+        return bericht
+    if not daten or not daten.get("releases"):
+        bericht.update(status="serie_fehlt")
+        info("TheDiscDB: Serie nicht in der Datenbank")
+        return bericht
+    dateien = []
+    for i, e in enumerate(ergebnisse):
+        try:
+            groesse = e["datei"].stat().st_size
+        except OSError:
+            groesse = 0
+        dateien.append((i, e.get("dauer", 0) * 60, groesse))
+    rel, zuordnung = discdb_zuordnen(dateien, daten["releases"])
+    if not rel:
+        bericht.update(status="disc_fehlt", ausgaben=len(daten["releases"]))
+        info(f"TheDiscDB: keine der {len(daten['releases'])} Ausgaben passt zu den Dateien")
+        return bericht
+    vergeben = {f for e in ergebnisse if e.get("ep") for f in (e.get("doppel") or [e["ep"]])}
+    gleich = anders = hinweise = 0
+    for i, e in enumerate(ergebnisse):
+        t = zuordnung.get(i)
+        if not t:
+            continue
+        db = {k: t[k] for k in ("art", "staffel", "ep", "name", "disc")}
+        folgen = e.get("doppel") or ([e["ep"]] if e.get("ep") else [])
+        ist_folge = t["art"] == "Episode" and t["ep"] is not None and t["staffel"] == staffel
+        if folgen and ist_folge:
+            if t["ep"] in folgen or any((staffel, f) in t["moeglich"] for f in folgen):
+                db["urteil"] = "gleich"
+                gleich += 1
+            else:
+                db["urteil"] = "anders"
+                anders += 1
+                # wie eine unsichere Zuordnung: Vorschlag bleibt sichtbar, die Datei wird aber nicht angefasst
+                e["status"], e["vorschlag"], e["ep"], e["doppel"] = "??", folgen[0], None, None
+                e["hinweis"] = (e.get("hinweis") or "") + f" TheDiscDB: laut Disc ist das E{t['ep']:02d}"
+                info(f"      {e['datei'].name}: TheDiscDB sagt E{t['ep']:02d}, erkannt wurde "
+                     f"{'+'.join(f'E{f:02d}' for f in folgen)} – bitte prüfen")
+        elif not folgen and ist_folge and t["ep"] not in vergeben:
+            db["urteil"] = "hinweis"
+            hinweise += 1
+            info(f"      {e['datei'].name}: TheDiscDB schlägt E{t['ep']:02d} vor")
+        else:
+            db["urteil"] = "info"
+        e["discdb"] = db
+    bericht.update(status="ok", ausgabe=rel["titel"], jahr=rel.get("jahr"), treffer=len(zuordnung),
+                   dateien=len(ergebnisse), gleich=gleich, anders=anders, hinweise=hinweise)
+    info(f"TheDiscDB: Ausgabe „{rel['titel']}“ – {len(zuordnung)} Dateien gefunden, {gleich} bestätigt, "
+         f"{anders} abweichend, {hinweise} Vorschläge")
+    return bericht
 
 
 def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=None, bericht=None):
@@ -3038,11 +3488,27 @@ def specials_ordner_relativ(ordner):
     return f"../{SPECIALS_ORDNER}" if echt else SPECIALS_ORDNER
 
 
-def umbenennen_ausfuehren(ordner, plan):
+def begleitdateien(datei):
+    """Untertitel neben einer Videodatei, die zu ihr gehören: "Name.srt", "Name.en.srt", "Name.de.forced.srt" …"""
+    datei = Path(datei)
+    try:
+        return [p for p in datei.parent.iterdir()
+                if p.is_file() and p.name.lower().startswith(datei.stem.lower() + ".")
+                and p.suffix.lower() in BEGLEIT_ENDUNGEN and p.name != datei.name]
+    except OSError:
+        return []
+
+
+def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
     """plan: [(alte_datei: Path, ziel: str relativ zum Staffelordner, darf Unterordner enthalten)].
     Benennt über temporäre Namen um (damit getauschte Namen funktionieren), legt Zielordner an,
-    entfernt danach leer gewordene CD-Ordner und schreibt rename_log.csv (relative Pfade)."""
+    entfernt danach leer gewordene CD-Ordner und schreibt rename_log.csv (relative Pfade).
+    Untertitel neben einer Datei ("Name.en.srt") wandern mit. untertitel: {alte_datei: .srt im Zwischenspeicher}
+    – wird nach dem Umbenennen als "Neuer Name.en.srt" neben die Folge gelegt (im Protokoll ohne alten Namen,
+    "Rückgängig" löscht sie wieder)."""
     ordner = Path(ordner)
+    untertitel = {Path(k).resolve(): v for k, v in (untertitel or {}).items() if v}
+    neue_srt = [(Path(untertitel[Path(d).resolve()]), ordner / z) for d, z in plan if Path(d).resolve() in untertitel]
     ziele = [(Path(d), ordner / z) for d, z in plan]
     ziele = [(d, z) for d, z in ziele if d.resolve() != z.resolve()]
     pfade = [relativ(ordner, z).lower() for _, z in ziele]
@@ -3070,7 +3536,24 @@ def umbenennen_ausfuehren(ordner, plan):
         belegt.add(ziel.as_posix().lower())
         info(f"  {relativ(ordner, b)} heißt schon so – kommt nach {AUSSORTIERT_ORDNER}")
         ziele.insert(0, (b, ziel))
-    if not ziele:
+    # Untertitel-Dateien neben den Videos ziehen mit um
+    quellen = {d.resolve() for d, _ in ziele}
+    begleiter = []
+    for d, ziel in ziele:
+        for b in begleitdateien(d):
+            if b.resolve() not in quellen:
+                begleiter.append((b, ziel.with_name(ziel.stem + b.name[len(d.stem):])))
+    alle_quellen = quellen | {b.resolve() for b, _ in begleiter}
+    nur_begleiter = set()   # mitwandernde Untertitel: im Protokoll, aber nicht im Rückgabewert   # getauschte Folgen: Untertitel tauschen mit
+    ziel_pfade = {z.resolve() for _, z in ziele}
+    for b, b_ziel in begleiter:
+        if (b_ziel.exists() and b_ziel.resolve() not in alle_quellen) or b_ziel.resolve() in ziel_pfade:
+            info(f"  {relativ(ordner, b)} bleibt liegen – {b_ziel.name} gibt es schon")
+            continue
+        ziele.append((b, b_ziel))
+        ziel_pfade.add(b_ziel.resolve())
+        nur_begleiter.add(b)
+    if not ziele and not neue_srt:
         return []
     log_datei = ordner / LOG_NAME
     neu_log = not log_datei.exists()
@@ -3091,7 +3574,19 @@ def umbenennen_ausfuehren(ordner, plan):
             alt_rel, neu_rel = relativ(ordner, d), relativ(ordner, ziel)
             w.writerow([alt_rel, neu_rel, zeit])
             info(f"  {alt_rel} -> {neu_rel}")
-            erledigt.append((alt_rel, neu_rel))
+            if d not in nur_begleiter:
+                erledigt.append((alt_rel, neu_rel))
+        for quelle, ziel in neue_srt:   # erkannte Untertitel als .srt neben die Folge legen
+            srt = ziel.with_name(ziel.stem + srt_endung)
+            if srt.exists() or not quelle.exists() or not ziel.exists():
+                continue
+            try:
+                shutil.copyfile(quelle, srt)
+            except OSError as e:
+                info(f"  {srt.name}: konnte nicht gespeichert werden ({e})")
+                continue
+            w.writerow(["", relativ(ordner, srt), zeit])
+            info(f"  + {relativ(ordner, srt)}")
     leere_ordner_entfernen(ordner, [d.parent for d, _ in ziele])
     if blockierer:
         ignore_anlegen(ordner)
@@ -3185,6 +3680,11 @@ def main():
                              laufzeit=getattr(tmdb, "laufzeit", None), phase=uhr.schritt)
     uhr.schritt("specials")
     specials = specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse)
+    uhr.schritt("discdb")
+    discdb_abgleichen(cfg, tmdb_id, serienname, staffel, ergebnisse)
+    if args.ausfuehren and srt_aktiv(cfg):
+        uhr.schritt("srt")
+        srt_vorbereiten(cfg, ergebnisse)
     uhr.ende()
     info("Dauer: " + " · ".join(f"{x['key']} {x['dauer']:.1f} s" for x in uhr.als_liste() if x["key"] != "analysieren")
          + f" · gesamt {time.time() - uhr.schritte[0]['start']:.0f} s")
@@ -3195,9 +3695,12 @@ def main():
     nummern = extras_nummerieren(ordner, [e["datei"] for e in ergebnisse if ist_extra_vorschlag(e)], muster, staffel)
     plan = []
     info("\n" + "=" * 100)
+    untertitel = {}
     for e in ergebnisse:
         d = e["datei"]
         name = relativ(ordner, d)
+        if e.get("srt") and (e["ep"] is not None or e.get("special")):
+            untertitel[d] = e["srt"]
         if e["ep"] is None:
             if e.get("special"):
                 ziel = ziel_relativ(ordner, d, f"sp:{e['special']['nr']}", serienname, staffel, episoden,
@@ -3235,7 +3738,7 @@ def main():
         info("Nichts umzubenennen.")
         return
     try:
-        umbenennen_ausfuehren(ordner, plan)
+        umbenennen_ausfuehren(ordner, plan, untertitel=untertitel, srt_endung=srt_endung(cfg))
     except RuntimeError as e:
         sys.exit(f"Abbruch: {e}")
     info(f"\nFertig. Protokoll: {ordner / LOG_NAME}\n"

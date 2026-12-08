@@ -262,6 +262,7 @@
     <div id="ergebnis" class="versteckt" style="margin-top:16px">
       <div class="zusammenfassung" id="zusammenfassung"></div>
       <div id="ref-info" class="extras-info ref-info versteckt"></div>
+      <div id="discdb-info" class="extras-info versteckt"></div>
       <div id="extras-info" class="extras-info versteckt"></div>
       <div class="sortierleiste">
         <label class="schalter" style="margin-right:auto"><input type="checkbox" id="extras-aus" onchange="extrasFiltern()">
@@ -465,7 +466,7 @@ const TEXTE = {
     extras: "Extras", dauer: "Dauer",
     sortierenNach: "Sortieren nach", extrasAusblenden: "Extras ausblenden",
     schrittName: { tmdb: "Folgenliste", untertitel: "Vergleichs-Untertitel", untersuchen: "Dateien untersuchen",
-                   lesen: "Lesen & Texterkennung", zuordnen: "Zuordnen", specials: "Specials", umbenennen: "Umbenennen", gesamt: "Gesamt" },
+                   lesen: "Lesen & Texterkennung", zuordnen: "Zuordnen", specials: "Specials", discdb: "TheDiscDB", srt: ".srt vorbereiten", umbenennen: "Umbenennen", gesamt: "Gesamt" },
     optDoppel: (a, b, tt) => `${a}+${b} · Doppelfolge: ${tt}`, optSpecial: (n, tt) => `S00${n} · Special: ${tt}`,
     bDoppel: " · Doppelfolge", bSpecial: "→ Special", bSpecialTitel: p => `Passt zu einem Special bei TMDB (${p} %)`,
     wsTitel: "Warteschlange", wsHinzu: "+ Warteschlange", wsHinzuTitel: "Diese Staffel später erkennen lassen – z. B. mehrere Staffeln über Nacht",
@@ -514,6 +515,17 @@ const TEXTE = {
     bExtra: "→ Extras", bVonDir: " (von dir)", bGeaendert: "von dir geändert", bSicher: "sicher", bAusschluss: "per Ausschluss",
     bAusschlussTitel: "Keine Vergleichs-Untertitel für diese Folge – alle anderen passen", bUnsicher: "unsicher",
     bVorschlag: e => ` – Vorschlag ${e}`, bNichtErkannt: "nicht erkannt",
+    dbGleich: "💿 ✓", dbGleichTitel: (d, n) => `TheDiscDB bestätigt: ${d} – ${n}`,
+    dbAnders: e => `💿 Disc: ${e}`, dbAndersTitel: (d, n) => `Laut TheDiscDB ist dieser Titel auf ${d} „${n}“ – bitte prüfen (z. B. abspielen)`,
+    dbHinweis: e => `💿 Vorschlag ${e}`, dbHinweisTitel: (d, n) => `Laut TheDiscDB ist dieser Titel auf ${d} „${n}“`,
+    dbInfo: (art, d) => `TheDiscDB: ${art || "nicht beschriftet"} (${d})`,
+    srtMarke: "📝 .srt", srtTitel: "Die erkannten Untertitel werden beim Umbenennen als .srt neben die Folge gelegt",
+    dbBericht: b => ({
+      fehler: `💿 TheDiscDB war nicht erreichbar (${b.fehler}).`,
+      serie_fehlt: "💿 Diese Serie ist (noch) nicht in TheDiscDB.",
+      disc_fehlt: `💿 TheDiscDB kennt ${b.ausgaben} Ausgabe${b.ausgaben === 1 ? "" : "n"} dieser Serie, aber keine passt zu deinen Dateien (andere Disc-Version, z. B. DVD statt Blu-ray).`,
+    }[b.status] || `💿 TheDiscDB: Ausgabe „${b.ausgabe}“${b.jahr ? ` (${b.jahr})` : ""} – ${b.treffer} von ${b.dateien} Dateien gefunden, <b>${b.gleich} bestätigt</b>`
+      + (b.anders ? `, <b style="color:var(--schlecht)">${b.anders} abweichend – bitte prüfen</b>` : "") + (b.hinweise ? `, ${b.hinweise} Vorschl${b.hinweise === 1 ? "ag" : "äge"} für nicht erkannte Dateien` : "") + "."),
     hinweisArt: { playall: "„Alle abspielen“-Titel", kurz: "zu kurz – Extra?", keine_untertitel: "keine Untertitel", kein_treffer: "passt zu keiner Folge – Extra?", fehler: "Fehler" },
     refVerworfen: (f, b, ersetzt) => `⚠ Falscher Vergleichs-Untertitel: ${f} enthielt in Wirklichkeit ${b} und wurde aussortiert. `
       + (ersetzt ? "Ein anderer wurde geladen." : "Es gab keinen anderen – für diese Folge fehlt der Vergleich."),
@@ -554,6 +566,8 @@ const TEXTE = {
       tesseract: "Pfad zu tesseract.exe", mkvtoolnix_ordner: "Ordner von MKVToolNix", ffmpeg: "Pfad zu ffmpeg (leer = automatisch suchen)",
       parallel: "Wie viele Dateien gleichzeitig lesen (1–8, Standard 3)", specials_suchen: "Extras mit den Specials (Staffel 0) bei TMDB vergleichen",
       specials_ordner: "Wohin Specials kommen: staffel = in den Staffelordner, season00 = eigener Ordner „Season 00“",
+      srt_speichern: "Erkannte Untertitel als .srt neben die Folge legen (Jellyfin muss dann nicht einbrennen; Scan dauert etwas länger)",
+      discdb: "Ergebnis mit TheDiscDB vergleichen (welcher Disc-Titel welche Folge ist – Abweichungen werden „unsicher“)",
       log_max_mb: "Ältere Protokolle aufheben – zusammen höchstens so viele MB (0 = nur das letzte)" },
     verschlWin: "Windows-Datenschutz: nur dein Windows-Konto auf diesem PC kann die Werte lesen. Auf einem anderen PC einfach neu eingeben – die Schlüssel findest du jederzeit über die Links „Schlüssel ansehen“ oben.",
     verschlNichtWin: "Nur unter Windows verfügbar – hier wird im Klartext gespeichert.",
@@ -670,7 +684,7 @@ const TEXTE = {
     extras: "Extras", dauer: "Time",
     sortierenNach: "Sort by", extrasAusblenden: "Hide extras",
     schrittName: { tmdb: "Episode list", untertitel: "Reference subtitles", untersuchen: "Inspect files",
-                   lesen: "Read & OCR", zuordnen: "Match", specials: "Specials", umbenennen: "Rename", gesamt: "Total" },
+                   lesen: "Read & OCR", zuordnen: "Match", specials: "Specials", discdb: "TheDiscDB", srt: "Prepare .srt", umbenennen: "Rename", gesamt: "Total" },
     optDoppel: (a, b, tt) => `${a}+${b} · double episode: ${tt}`, optSpecial: (n, tt) => `S00${n} · special: ${tt}`,
     bDoppel: " · double episode", bSpecial: "→ Special", bSpecialTitel: p => `Matches a special on TMDB (${p} %)`,
     wsTitel: "Queue", wsHinzu: "+ Queue", wsHinzuTitel: "Detect this season later – e.g. several seasons overnight",
@@ -719,6 +733,17 @@ const TEXTE = {
     bExtra: "→ Extras", bVonDir: " (by you)", bGeaendert: "changed by you", bSicher: "reliable", bAusschluss: "by elimination",
     bAusschlussTitel: "No reference subtitles for this episode – all others match", bUnsicher: "uncertain",
     bVorschlag: e => ` – suggestion ${e}`, bNichtErkannt: "not detected",
+    dbGleich: "💿 ✓", dbGleichTitel: (d, n) => `Confirmed by TheDiscDB: ${d} – ${n}`,
+    dbAnders: e => `💿 Disc: ${e}`, dbAndersTitel: (d, n) => `According to TheDiscDB this title on ${d} is “${n}” – please check (e.g. play it)`,
+    dbHinweis: e => `💿 suggestion ${e}`, dbHinweisTitel: (d, n) => `According to TheDiscDB this title on ${d} is “${n}”`,
+    dbInfo: (art, d) => `TheDiscDB: ${art || "not labelled"} (${d})`,
+    srtMarke: "📝 .srt", srtTitel: "The recognised subtitles are saved as .srt next to the episode when renaming",
+    dbBericht: b => ({
+      fehler: `💿 TheDiscDB could not be reached (${b.fehler}).`,
+      serie_fehlt: "💿 This series is not in TheDiscDB (yet).",
+      disc_fehlt: `💿 TheDiscDB lists ${b.ausgaben} release${b.ausgaben === 1 ? "" : "s"} of this series, but none matches your files (different disc version, e.g. DVD instead of Blu-ray).`,
+    }[b.status] || `💿 TheDiscDB: release “${b.ausgabe}”${b.jahr ? ` (${b.jahr})` : ""} – ${b.treffer} of ${b.dateien} files found, <b>${b.gleich} confirmed</b>`
+      + (b.anders ? `, <b style="color:var(--schlecht)">${b.anders} different – please check</b>` : "") + (b.hinweise ? `, ${b.hinweise} suggestion${b.hinweise === 1 ? "" : "s"} for undetected files` : "") + "."),
     hinweisArt: { playall: "“play all” title", kurz: "too short – extra?", keine_untertitel: "no subtitles", kein_treffer: "matches no episode – extra?", fehler: "error" },
     refVerworfen: (f, b, ersetzt) => `⚠ Wrong reference subtitle: ${f} actually contained ${b} and was discarded. `
       + (ersetzt ? "Another one was downloaded." : "No other one was found – this episode has no reference."),
@@ -757,6 +782,8 @@ const TEXTE = {
       tesseract: "Path to tesseract.exe", mkvtoolnix_ordner: "MKVToolNix folder", ffmpeg: "Path to ffmpeg (empty = find automatically)",
       parallel: "How many files to read at the same time (1–8, default 3)", specials_suchen: "Compare extras with the specials (season 0) on TMDB",
       specials_ordner: "Where specials go: staffel = into the season folder, season00 = own “Season 00” folder",
+      srt_speichern: "Save the recognised subtitles as .srt next to the episode (no burn-in in Jellyfin; scan takes a bit longer)",
+      discdb: "Compare the result with TheDiscDB (which disc title is which episode – differences become “uncertain”)",
       log_max_mb: "Keep older logs – at most this many MB in total (0 = only the last one)" },
     verschlWin: "Windows data protection: only your Windows account on this PC can read the values. On another PC simply enter them again – you can always look up your keys via the “View key” links above.",
     verschlNichtWin: "Only available on Windows – stored as plain text here.",
@@ -849,7 +876,7 @@ const TEXTE = {
     pRefs: (r, n) => `reference subtitles ${r}/${n}`,
   },
 };
-const VERSION = "1.10";   // muss zu VERSION in series_renamer.py passen
+const VERSION = "1.11";   // muss zu VERSION in series_renamer.py passen
 let SPRACHE = "de";
 try { SPRACHE = localStorage.getItem("sprache") || "de"; } catch (e) {}   // Standard: Deutsch
 function t(schluessel, ...args) {
@@ -1196,6 +1223,9 @@ function extrasInfoZeichnen() {
     ? t("refIdentisch", liste(h.folgen), h.ersetzt.length > 0)
     : h.art === "verworfen" ? t("refVerworfen", liste(h.folgen), ep2(h.gleich_wie), h.ersetzt.length === h.folgen.length)
     : t("refUnklar", liste(h.folgen))).join("<br>");
+  const db = b && b.discdb, di = $("discdb-info");
+  di.classList.toggle("versteckt", !db || !db.status);
+  di.innerHTML = db && db.status ? t("dbBericht", db) : "";
   const zeigen = !!b && b.extras > 0;
   el.classList.toggle("versteckt", !zeigen);
   if (zeigen) el.innerHTML = t("exInfo", b, (t("spracheAdj") || {})[b.sprache] || b.sprache);
@@ -1262,6 +1292,15 @@ function aktualisieren() {
     else if (e.status === "AU") badge = `<span class="badge b-AU" title="${t("bAusschlussTitel")}">${t("bAusschluss")}${wf.length > 1 ? t("bDoppel") : ""}</span>`;
     else if (e.status === "??") badge = `<span class="badge b-unsicher">${t("bUnsicher")}${e.vorschlag ? t("bVorschlag", ep2(e.vorschlag)) : ""}</span>`;
     else badge = `<span class="badge b-aus" title="${esc(e.hinweis)}">${esc(hinweis)}</span>`;
+    const db = e.discdb;
+    if (db) {
+      const ziel = db.art === "Episode" && db.ep != null ? (db.staffel === S.staffel ? ep2(db.ep) : `S${String(db.staffel).padStart(2, "0")}${ep2(db.ep)}`) : "";
+      if (db.urteil === "gleich" && !istExtra) badge += ` <span class="badge b-OK" title="${esc(t("dbGleichTitel", db.disc, db.name))}">${t("dbGleich")}</span>`;
+      else if (db.urteil === "anders") badge += ` <span class="badge b-falsch" title="${esc(t("dbAndersTitel", db.disc, db.name))}">${esc(t("dbAnders", ziel))}</span>`;
+      else if (db.urteil === "hinweis" && !wf.length) badge += ` <span class="badge b-manuell" title="${esc(t("dbHinweisTitel", db.disc, db.name))}">${esc(t("dbHinweis", ziel))}</span>`;
+      else badge += ` <span class="leise" title="${esc(t("dbInfo", db.art, db.disc))}">💿</span>`;
+    }
+    if (e.srt && (wf.length || sp != null)) badge += ` <span class="leise" title="${esc(t("srtTitel"))}">${t("srtMarke")}</span>`;
     z.querySelector(".status-zelle").innerHTML = badge;
     const neu = wahl ? zielPfad(e.datei, wahl) : "";
     z.querySelector(".neu").textContent = neu === e.datei ? t("liegtRichtig") : neu;
@@ -1378,7 +1417,7 @@ const DIENSTE = [
   { id: "gestdown", name: "Gestdown", link: "https://www.gestdown.info/", felder: [] },
 ];
 const ALLGEMEIN = [["verschluesseln", "schalter"], ["sprache"], ["titel_sprache"], ["schnell_minuten"], ["gruendlich", "schalter"],
-  ["folgen_in_staffelordner", "schalter"], ["extras_verschieben", "schalter"], ["extras_name"], ["specials_suchen", "schalter"], ["specials_ordner"], ["parallel"],
+  ["folgen_in_staffelordner", "schalter"], ["extras_verschieben", "schalter"], ["extras_name"], ["specials_suchen", "schalter"], ["specials_ordner"], ["srt_speichern", "schalter"], ["discdb", "schalter"], ["parallel"],
   ["player"], ["tesseract"], ["mkvtoolnix_ordner"], ["ffmpeg"], ["log_max_mb"]];
 let EINST = null;
 
