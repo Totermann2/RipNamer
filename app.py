@@ -1434,6 +1434,7 @@ class Handler(BaseHTTPRequestHandler):
                 if s.get("start"):
                     s["laufzeit"] = round(time.time() - s["start"], 1)
                 s["ergebnisse"] = ergebnisse_json() if s.get("fertig") else []
+                s["lese_stand"] = sorted(su.LESE_STAND.items()) if s.get("laeuft") else []
                 self._antwort(s)
             elif url.path == "/api/cache":
                 self._antwort(su.cache_stand())
@@ -1459,6 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
                     s["laufzeit"] = round((s.get("dauer") if not s.get("laeuft") and s.get("dauer") else
                                            time.time() - s["start"]), 1)
                 s["bericht"] = pruef_bericht_json() if s.get("fertig") else None
+                s["lese_stand"] = sorted(su.LESE_STAND.items()) if s.get("laeuft") else []
                 self._antwort(s)
             elif url.path == "/api/einstellungen":
                 self._antwort(einstellungen_lesen_fuer_anzeige())

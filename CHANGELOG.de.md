@@ -15,6 +15,8 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 - **Protokoll auf Englisch**: Alle Meldungen im Protokoll und im schwarzen Fenster sind jetzt auf Englisch, damit das Protokoll überall verständlich ist (die Oberfläche bleibt Deutsch/Englisch).
 - **Blu-ray-Untertitel viel schneller lesen**: PGS-Untertitel werden jetzt direkt über den Index der Datei (Cues) gelesen, also nur die Untertitel selbst statt Minuten an Video. Über das Netzwerk dauert das Sekunden statt etwa einer Minute pro Datei. Dateien ohne brauchbaren Index werden wie bisher gelesen.
 - **Knopf „📄 Text“ pro Datei** (Reiter *Umbenennen* und *Prüfen*): zeigt den erkannten Untertitel von der Disc (links) neben dem heruntergeladenen Vergleichs-Untertitel (rechts); die Folge rechts lässt sich umschalten.
+- **Fortschritt pro Datei beim Lesen**: Unter dem Fortschrittsbalken (*Umbenennen* und *Prüfen*) steht für jede Datei, die gerade gelesen wird, wie weit sie ist, z. B. `S01E03 3 min: 45 %` oder `OCR`.
+- **Schnell-Modus liest in Schritten**: erst 3 Minuten; nur wenn das nicht eindeutig ist, bis zur eingestellten Länge (`schnell_minuten`). Spart meist den Großteil des Lesens über das Netzwerk.
 
 ### Behoben
 - *Prüfen*/Bibliothek: Ausgeschriebene Dateinamen wie `Game Of Thrones Season 1 E01.mkv` oder `Staffel 2 Folge 3.mkv` werden jetzt erkannt (bisher nur `S01E01` und `1x01`).

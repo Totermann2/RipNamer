@@ -37,6 +37,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import zipfile
@@ -964,6 +965,41 @@ def _ebml_uint(f, groesse):
 CUES_MAX_MB = 64   # so groß darf der Index höchstens sein
 
 
+def _ohne_index(grund):
+    log(f"  index not usable: {grund}")
+    return None
+
+
+# Fortschritt der Dateien, die gerade gelesen werden (für die Anzeige): {dateiname: "45 %" / "OCR" …}
+LESE_STAND = {}
+
+
+def lese_stand(datei, text=None):
+    if text is None:
+        LESE_STAND.pop(Path(datei).name, None)
+    else:
+        LESE_STAND[Path(datei).name] = text
+
+
+def _mit_fortschritt(befehl, datei, prozent_aus_zeile, vorne=""):
+    """Startet ein Programm und meldet dabei den Fortschritt (Prozent) für die Anzeige.
+    Gibt (returncode, stdout, stderr) zurück."""
+    proc = subprocess.Popen(befehl, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", errors="ignore")
+    fehler = []
+    t = threading.Thread(target=lambda: fehler.append(proc.stderr.read()), daemon=True)
+    t.start()
+    ausgabe = []
+    for zeile in proc.stdout:
+        ausgabe.append(zeile)
+        p = prozent_aus_zeile(zeile)
+        if p is not None:
+            lese_stand(datei, f"{vorne}{max(0, min(100, p)):.0f} %")
+    proc.wait()
+    t.join(5)
+    return proc.returncode, "".join(ausgabe[-200:]), "".join(fehler)
+
+
 def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
     """Liest die PGS-Spur 'spur_nummer' (Matroska-Tracknummer) über den Index und gibt sie als .sup-Bytes
     zurück – oder None, wenn das nicht geht (dann normaler Weg)."""
@@ -978,7 +1014,7 @@ def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
                 segment_ende = start + groesse if groesse >= 0 else dateiende
                 break
         if segment_start is None:
-            return None
+            return _ohne_index("no Matroska segment")
         # SeekHead am Anfang: wo liegen Info, Tracks und Cues?
         orte = {}
         f.seek(segment_start)
@@ -1021,7 +1057,7 @@ def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
         # Spur: Kompression
         tracks = element(0x1654AE6B)
         if not tracks:
-            return None
+            return _ohne_index("no track list")
         f.seek(tracks[0])
         komp = None   # None = keine, ("zlib",) oder ("kopf", bytes)
         gefunden = False
@@ -1057,18 +1093,18 @@ def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
                                 k = ("unbekannt",)
             if nummer == spur_nummer:
                 if codec != "S_HDMV/PGS" or (k and k[0] == "unbekannt"):
-                    return None
+                    return _ohne_index(f"codec {codec} / compression {k}")
                 komp, gefunden = k, True
                 break
         if not gefunden:
-            return None
+            return _ohne_index(f"track {spur_nummer} not found")
         # Index lesen
         cues = element(0x1C53BB6B)
         if not cues or cues[1] > CUES_MAX_MB * 1024 * 1024:
-            return None
+            return _ohne_index("no cues" if not cues else f"cues too large ({cues[1]} B)")
         f.seek(cues[0])
         roh = io.BytesIO(f.read(cues[1]))
-        positionen = []
+        positionen, spuren_im_index = [], set()
         for eid, start, groesse in _ebml_kinder(roh, cues[1]):
             if eid != 0xBB:
                 continue
@@ -1085,14 +1121,16 @@ def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
                             cluster = _ebml_uint(roh, pgroesse)
                         elif pid == 0xF0:
                             relativ = _ebml_uint(roh, pgroesse)
+                    spuren_im_index.add(spur)
                     if spur == spur_nummer:
                         punkte.append((cluster, relativ))
             for cluster, relativ in punkte:
                 if cluster is None or relativ is None:
-                    return None   # alter Index ohne genaue Position
+                    return _ohne_index("cues without exact block position")
                 positionen.append((zeit, cluster, relativ))
         if not positionen:
-            return None
+            return _ohne_index(f"cues contain no entries for subtitle track {spur_nummer} "
+                               f"(only for: {sorted(spuren_im_index)})")
         positionen.sort()
         aus = bytearray()
         cluster_daten = {}
@@ -1266,22 +1304,31 @@ class MkvLeser:
             subs = [t["id"] for t in meta.get("tracks", []) if t.get("type") == "subtitles"]
             n = subs.index(spur["id"])
             zwischen = Path(tmp) / "teil.mkv"
-            r = subprocess.run([self.ffmpeg, "-v", "error", "-y", "-t", str(int(minuten * 60)),
-                                "-i", str(datei), "-map", f"0:s:{n}", "-c", "copy", str(zwischen)],
-                               capture_output=True, text=True, encoding="utf-8", errors="ignore")
-            log(f"  ffmpeg ({minuten} min): rc={r.returncode}, {time.time() - t0:.1f} s"
-                + (f", message: {r.stderr.strip()[:300]}" if r.stderr.strip() else ""))
-            if r.returncode != 0 or not zwischen.exists():
+            sek = minuten * 60
+
+            def ffmpeg_prozent(zeile):
+                m = re.match(r"out_time_(?:us|ms)=(\d+)", zeile)
+                return int(m.group(1)) / 1e6 / sek * 100 if m else None
+            rc, _, fehler = _mit_fortschritt(
+                [self.ffmpeg, "-v", "error", "-y", "-nostats", "-progress", "pipe:1", "-t", str(int(sek)),
+                 "-i", str(datei), "-map", f"0:s:{n}", "-c", "copy", str(zwischen)],
+                datei, ffmpeg_prozent, vorne=f"{minuten:g} min: ")
+            log(f"  ffmpeg ({minuten} min): rc={rc}, {time.time() - t0:.1f} s"
+                + (f", message: {fehler.strip()[:300]}" if fehler.strip() else ""))
+            if rc != 0 or not zwischen.exists():
                 raise RuntimeError("ffmpeg konnte den Anfang nicht lesen")
             quelle, spur_id = zwischen, 0
             t0 = time.time()
-        r = subprocess.run([self.mkvextract, str(quelle), "tracks", f"{spur_id}:{ziel}"],
-                           capture_output=True, text=True, encoding="utf-8", errors="ignore")
-        log(f"  mkvextract: rc={r.returncode}, {time.time() - t0:.1f} s, files: "
+        def mkvextract_prozent(zeile):
+            m = re.search(r"(\d{1,3})\s*%", zeile)
+            return int(m.group(1)) if m and not minuten else None
+        rc, aus, fehler = _mit_fortschritt([self.mkvextract, str(quelle), "tracks", f"{spur_id}:{ziel}"],
+                                           datei, mkvextract_prozent, vorne="")
+        log(f"  mkvextract: rc={rc}, {time.time() - t0:.1f} s, files: "
             + ", ".join(f"{p.name} ({p.stat().st_size} B)" for p in Path(tmp).iterdir()))
-        if r.returncode not in (0, 1) or not ziel.exists():
-            log(f"  mkvextract output: {r.stdout[-1000:]} {r.stderr[-500:]}")
-            raise RuntimeError(f"mkvextract-Fehler: {r.stdout[-300:]}")
+        if rc not in (0, 1) or not ziel.exists():
+            log(f"  mkvextract output: {aus[-1000:]} {fehler[-500:]}")
+            raise RuntimeError(f"mkvextract-Fehler: {aus[-300:]}")
         return ziel, codec
 
     def _text_aus_spur(self, ziel, codec, name, mit_zeiten=False):
@@ -1330,6 +1377,7 @@ class MkvLeser:
             for i, b in enumerate(bilder[:5]):
                 b.save(debug / f"{name}_{i}.png")
         t0 = time.time()
+        lese_stand(name.replace("_teil", "") + ".mkv", "OCR")
         texte = ocr_bilder_einzeln(bilder, self.tesseract, self.sprache3)
         text = "\n".join(t for t in texte if t)
         log(f"  OCR: {len(bilder)} images in {time.time() - t0:.1f} s")
@@ -1368,23 +1416,32 @@ class MkvLeser:
 
         # Stufe 1: nur der Anfang (Textspuren brauchen kein OCR -> direkt ganz lesen)
         if self.ffmpeg and not self.gruendlich and not nur_ganz and not codec.startswith("S_TEXT"):
+            # in Schritten: erst 3 Minuten, nur wenn das nicht reicht bis zur eingestellten Länge
+            schritte = [SCHNELL_ERSTER_SCHRITT, self.schnell_minuten] \
+                if self.schnell_minuten > SCHNELL_ERSTER_SCHRITT * 1.5 else [self.schnell_minuten]
             try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    ziel, _ = self._spur_holen(datei, spur, meta, tmp, minuten=self.schnell_minuten)
-                    text, quelle, anzahl, _ = self._text_aus_spur(ziel, codec, datei.stem + "_teil")
-                cache_teil.write_text(text, encoding="utf-8")
-                ok, grund = ist_eindeutig(text) if ist_eindeutig else (True, "")
-                log(f"  stage 1: {anzahl} subtitles, {len(text)} characters, clear={ok} {grund}")
-                log(f"  recognised text (beginning): {text[:300]!r}")
-                if ok:
-                    return text, f"erste {self.schnell_minuten:g} min, {quelle}"
+                for minuten in schritte:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        ziel, _ = self._spur_holen(datei, spur, meta, tmp, minuten=minuten)
+                        text, quelle, anzahl, _ = self._text_aus_spur(ziel, codec, datei.stem + "_teil")
+                    ok, grund = ist_eindeutig(text) if ist_eindeutig else (True, "")
+                    log(f"  stage 1 ({minuten:g} min): {anzahl} subtitles, {len(text)} characters, clear={ok} {grund}")
+                    log(f"  recognised text (beginning): {text[:300]!r}")
+                    if ok or minuten == schritte[-1]:
+                        cache_teil.write_text(text, encoding="utf-8")
+                    if ok:
+                        lese_stand(datei)
+                        return text, f"erste {minuten:g} min, {quelle}"
                 info(f"      uncertain {grund} – reading whole file ...")
             except Exception as e:
                 log(f"  stage 1 failed: {e}")
                 log(traceback.format_exc())
 
         # Stufe 2: ganze Datei, alle Untertitel
-        text, quelle = self._ganz_lesen(datei, spur, cache_voll, cache_srt)
+        try:
+            text, quelle = self._ganz_lesen(datei, spur, cache_voll, cache_srt)
+        finally:
+            lese_stand(datei)
         return text, f"ganze Datei, {quelle}"
 
     def _cache_pfade(self, datei):
@@ -2481,6 +2538,7 @@ def ergebnis_aktion(e):
 # automatisch eine andere Sprache mit vollständigen Untertiteln genommen (und laut gewarnt).
 
 NUR_EINBLENDUNGEN_PRO_MIN = 3.0   # weniger Untertitel pro Minute = nur Einblendungen, keine Dialoge
+SCHNELL_ERSTER_SCHRITT = 3        # Schnell-Modus: erst so viele Minuten lesen, dann bis schnell_minuten
 SPRACHE_MIN_MINUTEN = 15          # kürzere Dateien (Extras) zählen nicht mit
 SPRACHE_STICHPROBE = 12           # so viele Dateien werden höchstens angeschaut
 VIEL_GROESSER = 3                 # andere Sprache muss so viel mal mehr Untertitel haben

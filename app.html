@@ -109,6 +109,11 @@
   .extras-info { margin: 4px 0 14px; padding: 8px 12px; border-left: 3px solid #c297ff; background: var(--panel2);
                  border-radius: 6px; font-size: 13px; line-height: 1.5; }
   .ref-info { border-left-color: #f0883e; }
+  .lese-stand { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+  .lese-stand:empty { display: none; }
+  .lese-stand span { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--panel2); color: var(--leise);
+                     font-family: ui-monospace, Consolas, monospace; }
+  .lese-stand b { color: var(--text, #ddd); font-weight: 600; }
   .textvergleich { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 6px 0 10px; }
   .textvergleich h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--leise); display: flex; gap: 8px; align-items: center; }
   .textvergleich pre { margin: 0; max-height: 340px; overflow: auto; white-space: pre-wrap; font-size: 12px; line-height: 1.45;
@@ -273,6 +278,7 @@
       <span id="scan-text" class="leise"></span>
       <span id="uhr" class="uhr" title="">⏱ 00:00</span>
     </div>
+    <div id="lese-stand" class="lese-stand"></div>
     <div id="schritte" class="schritte"></div>
     <details class="log" id="log-box"><summary class="leise" data-i18n="ablaufAnzeigen">Ablauf anzeigen</summary><pre id="log"></pre></details>
 
@@ -361,6 +367,7 @@
       <span id="p-text" class="leise"></span>
       <span id="p-uhr" class="uhr">⏱ 00:00</span>
     </div>
+    <div id="p-lese-stand" class="lese-stand"></div>
     <details class="log" id="p-log-box"><summary class="leise" data-i18n="ablaufAnzeigen">Ablauf anzeigen</summary><pre id="p-log"></pre></details>
 
     <div id="p-ergebnis" class="versteckt" style="margin-top:16px">
@@ -1186,6 +1193,12 @@ function uhrZeichnen() {
 }
 setInterval(() => { if (S.poll) uhrZeichnen(); }, 200);
 
+function leseStandZeigen(id, liste) {   // Fortschritt pro Datei, die gerade gelesen wird
+  $(id).innerHTML = (liste || []).map(([name, stand]) => {
+    const kurz = (name.match(/S\d{1,2}E\d{1,3}|Season \d+ E\d+|title_t\d+|t\d{2}/i) || [name.replace(/\.mkv$/i, "")])[0];
+    return `<span title="${esc(name)}">${esc(kurz)} <b>${esc(stand)}</b></span>`;
+  }).join("");
+}
 async function status() {
   let s; try { s = await api("/api/status"); } catch (e) { return; }
   S.uhrOffset = Date.now() / 1000 - s.jetzt; S.schritte = s.schritte || []; uhrZeichnen();
@@ -1193,6 +1206,7 @@ async function status() {
   $("scan-text").textContent = s.fehler ? `${t("fehler")}: ${s.fehler}` : s.fertig ? t("fertigIn", Math.round(s.dauer))
       : `${s.schritt} ${s.n ? `(${s.i}/${s.n}) ${s.datei}` : ""}`;
   $("log").textContent = (s.zeilen || []).join("\n"); $("log").scrollTop = 1e9;
+  leseStandZeigen("lese-stand", s.lese_stand);
   if (s.laeuft) return;
   clearInterval(S.poll); S.poll = null; pruefeBereit(false); kontingent(); uhrZeichnen();
   if (s.fehler) { $("log-box").open = true; toast(s.fehler, true); }
@@ -1747,6 +1761,7 @@ async function pStatus() {
     $("p-text").textContent = s.fehler ? `${t("fehler")}: ${s.fehler}` : s.fertig ? t("pFertig", sekText(s.laufzeit || 0))
       : `${s.schritt || ""} ${s.n ? `(${s.i}/${s.n}) ${s.datei}` : ""}`;
   $("p-log").textContent = (s.zeilen || []).join("\n"); $("p-log").scrollTop = 1e9;
+  leseStandZeigen("p-lese-stand", s.lese_stand);
   if (s.laeuft) return;
   clearInterval(PR.poll); PR.poll = null; pUhr(); kontingent();
   $("p-abbrechen").classList.add("versteckt");
