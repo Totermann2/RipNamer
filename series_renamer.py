@@ -45,11 +45,11 @@ from pathlib import Path
 try:
     import requests
 except ImportError:
-    sys.exit("Fehlt: requests  ->  pip install requests pillow")
+    sys.exit("Missing: requests  ->  pip install requests pillow")
 try:
     from PIL import Image
 except ImportError:
-    sys.exit("Fehlt: Pillow  ->  pip install requests pillow")
+    sys.exit("Missing: Pillow  ->  pip install requests pillow")
 
 VERSION = "1.11"
 if getattr(sys, "frozen", False):   # als RipNamer.exe gestartet (PyInstaller)
@@ -151,8 +151,6 @@ log_max_mb = 500
 SPRACHE_3 = {"en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita", "nl": "nld"}
 SPRACHE_NAME = {"en": "English", "de": "German", "fr": "French", "es": "Spanish",
                 "it": "Italian", "nl": "Dutch"}
-SPRACHE_DE = {"en": "Englisch", "de": "Deutsch", "fr": "Französisch", "es": "Spanisch", "it": "Italienisch",
-              "nl": "Niederländisch"}
 SPRACHE_2_ALT = {"eng": "en", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr",
                  "spa": "es", "ita": "it", "dut": "nl", "nld": "nl"}
 
@@ -226,7 +224,7 @@ def geheim_verschluesseln(text):
             raise RuntimeError("Gegenprobe fehlgeschlagen")
         return DPAPI_PREFIX + base64.b64encode(roh).decode("ascii")
     except Exception as e:
-        log(f"Verschlüsseln nicht möglich, speichere Klartext: {e}")
+        log(f"Encryption not possible, saving plain text: {e}")
         return text
 
 
@@ -237,7 +235,7 @@ def geheim_entschluesseln(wert):
     try:
         return _dpapi(base64.b64decode(wert[len(DPAPI_PREFIX):]), False).decode("utf-8")
     except Exception as e:
-        log(f"Entschlüsseln fehlgeschlagen: {e}")
+        log(f"Decryption failed: {e}")
         raise RuntimeError("Ein gespeicherter Schlüssel lässt sich nicht entschlüsseln (anderer PC oder "
                            "Windows-Konto?). Bitte in den Einstellungen neu eingeben.")
 
@@ -257,7 +255,7 @@ def lade_config(beenden=True):
                 cfg.set(abschnitt, feld, geheim_entschluesseln(cfg.get(abschnitt, feld)))
             except RuntimeError as e:
                 if not NICHT_ENTSCHLUESSELBAR:
-                    info(f"Hinweis: {e}")
+                    info(f"Note: {e}")
                 NICHT_ENTSCHLUESSELBAR.add(f"{abschnitt}.{feld}")
                 cfg.set(abschnitt, feld, "")
     return cfg
@@ -925,24 +923,24 @@ class MkvLeser:
         self.srt_aktiv = ist_ja(cfg.get("allgemein", "srt_speichern", fallback="ja"))
         (CACHE_ORDNER / "ocr").mkdir(parents=True, exist_ok=True)
         if not self.ffmpeg and not self.gruendlich:
-            info("Hinweis: ffmpeg nicht gefunden – es wird immer die ganze Datei gelesen (langsamer).")
-        log(f"ffmpeg: {self.ffmpeg or 'nicht gefunden'}, gruendlich={self.gruendlich}, "
+            info("Note: ffmpeg not found – always reading the whole file (slower).")
+        log(f"ffmpeg: {self.ffmpeg or 'not found'}, gruendlich={self.gruendlich}, "
             f"schnell_minuten={self.schnell_minuten}")
 
     def untersuchen(self, datei):
         r = subprocess.run([self.mkvmerge, "-J", str(datei)], capture_output=True,
                            text=True, encoding="utf-8", errors="ignore")
         if r.returncode not in (0, 1):
-            log(f"mkvmerge-Fehler bei {datei}: {r.stderr or r.stdout}")
+            log(f"mkvmerge error for {datei}: {r.stderr or r.stdout}")
             raise RuntimeError(f"mkvmerge-Fehler: {r.stderr or r.stdout}")
         meta = json.loads(r.stdout)
-        log(f"{datei.name}: Spuren:")
+        log(f"{datei.name}: tracks:")
         for t in meta.get("tracks", []):
             p = t.get("properties", {})
-            log(f"    id={t.get('id')} typ={t.get('type')} codec={p.get('codec_id')} "
-                f"sprache={p.get('language')}/{p.get('language_ietf')} name={p.get('track_name')} "
+            log(f"    id={t.get('id')} type={t.get('type')} codec={p.get('codec_id')} "
+                f"lang={p.get('language')}/{p.get('language_ietf')} name={p.get('track_name')} "
                 f"forced={p.get('forced_track')} default={p.get('default_track')}"
-                + (f" eintraege={p.get('tag_number_of_frames')}" if t.get("type") == "subtitles" else ""))
+                + (f" entries={p.get('tag_number_of_frames')}" if t.get("type") == "subtitles" else ""))
         return meta
 
     @staticmethod
@@ -992,17 +990,17 @@ class MkvLeser:
                                 "-i", str(datei), "-map", f"0:s:{n}", "-c", "copy", str(zwischen)],
                                capture_output=True, text=True, encoding="utf-8", errors="ignore")
             log(f"  ffmpeg ({minuten} min): rc={r.returncode}, {time.time() - t0:.1f} s"
-                + (f", Meldung: {r.stderr.strip()[:300]}" if r.stderr.strip() else ""))
+                + (f", message: {r.stderr.strip()[:300]}" if r.stderr.strip() else ""))
             if r.returncode != 0 or not zwischen.exists():
                 raise RuntimeError("ffmpeg konnte den Anfang nicht lesen")
             quelle, spur_id = zwischen, 0
             t0 = time.time()
         r = subprocess.run([self.mkvextract, str(quelle), "tracks", f"{spur_id}:{ziel}"],
                            capture_output=True, text=True, encoding="utf-8", errors="ignore")
-        log(f"  mkvextract: rc={r.returncode}, {time.time() - t0:.1f} s, Dateien: "
+        log(f"  mkvextract: rc={r.returncode}, {time.time() - t0:.1f} s, files: "
             + ", ".join(f"{p.name} ({p.stat().st_size} B)" for p in Path(tmp).iterdir()))
         if r.returncode not in (0, 1) or not ziel.exists():
-            log(f"  mkvextract-Ausgabe: {r.stdout[-1000:]} {r.stderr[-500:]}")
+            log(f"  mkvextract output: {r.stdout[-1000:]} {r.stderr[-500:]}")
             raise RuntimeError(f"mkvextract-Fehler: {r.stdout[-300:]}")
         return ziel, codec
 
@@ -1012,7 +1010,7 @@ class MkvLeser:
         if codec == "S_HDMV/PGS":
             sets = lese_pgs(ziel.read_bytes())
             alle = list(zip((pgs_bild(t, p) for _, t, p, _ in sets), pgs_zeiten(sets)))
-            log(f"  PGS: {len(sets)} Untertitel, {sum(1 for b, _ in alle if b is not None)} lesbare Bilder")
+            log(f"  PGS: {len(sets)} subtitles, {sum(1 for b, _ in alle if b is not None)} readable images")
         elif codec == "S_VOBSUB":
             idx = ziel.with_suffix(".idx")
             idx_text = lese_textdatei(idx) if idx.exists() else ""
@@ -1021,21 +1019,21 @@ class MkvLeser:
             starts = lese_idx_zeiten(idx_text)
             if len(starts) != len(pakete):
                 if mit_zeiten:
-                    log(f"  VobSub: {len(starts)} Zeiten in der idx, aber {len(pakete)} Pakete – keine .srt möglich")
+                    log(f"  VobSub: {len(starts)} times in the idx but {len(pakete)} packets – no .srt possible")
                 starts = [None] * len(pakete)
             alle = []
             for spu, t0 in zip(pakete, starts):
                 try:
                     b = spu_dekodieren(spu, palette)
                 except Exception as e:
-                    log(f"  SPU-Fehler: {e}")
+                    log(f"  SPU error: {e}")
                     b = None
                 zeit = None
                 if t0 is not None:
                     beginn, ende = spu_zeiten(spu)
                     zeit = (t0 + beginn, t0 + (ende if ende and ende > beginn else beginn + 3))
                 alle.append((b, zeit))
-            log(f"  VobSub: {len(pakete)} Untertitel, {sum(1 for b, _ in alle if b is not None)} lesbare Bilder, "
+            log(f"  VobSub: {len(pakete)} subtitles, {sum(1 for b, _ in alle if b is not None)} readable images, "
                 f"idx: {idx.exists()}")
         else:
             roh = lese_textdatei(ziel)
@@ -1054,7 +1052,7 @@ class MkvLeser:
         t0 = time.time()
         texte = ocr_bilder_einzeln(bilder, self.tesseract, self.sprache3)
         text = "\n".join(t for t in texte if t)
-        log(f"  OCR: {len(bilder)} Bilder in {time.time() - t0:.1f} s")
+        log(f"  OCR: {len(bilder)} images in {time.time() - t0:.1f} s")
         srt = None
         if mit_zeiten and all(z is not None for _, z in alle):
             srt = srt_bauen([(z[0], z[1], t) for (_, z), t in zip(alle, texte)])
@@ -1069,12 +1067,12 @@ class MkvLeser:
         cache_voll, cache_teil, cache_srt = self._cache_pfade(datei)
 
         if cache_voll.exists():
-            log("  aus Cache (ganze Datei)")
+            log("  from cache (whole file)")
             return cache_voll.read_text(encoding="utf-8"), "Cache, ganze Datei"
         if cache_teil.exists() and not self.gruendlich and not nur_ganz:
             text = cache_teil.read_text(encoding="utf-8")
             if ist_eindeutig is None or ist_eindeutig(text)[0]:
-                log("  aus Cache (Anfang)")
+                log("  from cache (beginning)")
                 return text, f"Cache, erste {self.schnell_minuten:g} min"
 
         spur = self.waehle_spur(meta)
@@ -1085,8 +1083,8 @@ class MkvLeser:
             raise RuntimeError(f"keine lesbare Untertitelspur in Sprache '{self.sprache}'. "
                                f"Vorhanden: {', '.join(vorhanden) or 'gar keine Untertitel'}")
         codec = spur["properties"]["codec_id"]
-        log(f"  gewählte Spur: id={spur['id']} codec={codec} "
-            f"sprache={spur['properties'].get('language')} name={spur['properties'].get('track_name')}")
+        log(f"  chosen track: id={spur['id']} codec={codec} "
+            f"lang={spur['properties'].get('language')} name={spur['properties'].get('track_name')}")
 
         # Stufe 1: nur der Anfang (Textspuren brauchen kein OCR -> direkt ganz lesen)
         if self.ffmpeg and not self.gruendlich and not nur_ganz and not codec.startswith("S_TEXT"):
@@ -1096,13 +1094,13 @@ class MkvLeser:
                     text, quelle, anzahl, _ = self._text_aus_spur(ziel, codec, datei.stem + "_teil")
                 cache_teil.write_text(text, encoding="utf-8")
                 ok, grund = ist_eindeutig(text) if ist_eindeutig else (True, "")
-                log(f"  Stufe 1: {anzahl} Untertitel, {len(text)} Zeichen, eindeutig={ok} {grund}")
-                log(f"  erkannter Text (Anfang): {text[:300]!r}")
+                log(f"  stage 1: {anzahl} subtitles, {len(text)} characters, clear={ok} {grund}")
+                log(f"  recognised text (beginning): {text[:300]!r}")
                 if ok:
                     return text, f"erste {self.schnell_minuten:g} min, {quelle}"
-                info(f"      unsicher {grund} – lese ganze Datei ...")
+                info(f"      uncertain {grund} – reading whole file ...")
             except Exception as e:
-                log(f"  Stufe 1 fehlgeschlagen: {e}")
+                log(f"  stage 1 failed: {e}")
                 log(traceback.format_exc())
 
         # Stufe 2: ganze Datei, alle Untertitel
@@ -1129,8 +1127,8 @@ class MkvLeser:
             text, quelle, anzahl, srt = self._text_aus_spur(ziel, codec, datei.stem, mit_zeiten=self.srt_aktiv)
         if not text.strip():
             raise RuntimeError("Untertitelspur enthält keinen lesbaren Text")
-        log(f"  Stufe 2: {anzahl} Untertitel, {len(text)} Zeichen")
-        log(f"  erkannter Text (Anfang): {text[:300]!r}")
+        log(f"  stage 2: {anzahl} subtitles, {len(text)} characters")
+        log(f"  recognised text (beginning): {text[:300]!r}")
         cache_voll.write_text(text, encoding="utf-8")
         if srt:
             cache_srt.write_text(srt, encoding="utf-8")
@@ -1146,7 +1144,7 @@ class MkvLeser:
         if spur is None:
             return None
         if spur["properties"]["codec_id"] not in ("S_HDMV/PGS", "S_VOBSUB", "S_TEXT/UTF8"):
-            log(f"  {datei.name}: Untertitel-Format {spur['properties']['codec_id']} – keine .srt")
+            log(f"  {datei.name}: subtitle format {spur['properties']['codec_id']} – no .srt")
             return None
         self._ganz_lesen(datei, spur, cache_voll, cache_srt)
         return cache_srt if cache_srt.exists() else None
@@ -1263,19 +1261,19 @@ def referenzen_pruefen(cache, episoden, laufzeiten=None):
             if all(abweichung[x] - abweichung[beste] >= 3 for x in rest):
                 verwerfen += rest
                 hinweise.append({"art": "verworfen", "folgen": rest, "gleich_wie": beste})
-                info("  Vergleichs-Untertitel " + ", ".join(f"E{x:02d}" for x in rest)
-                     + f" enthält in Wirklichkeit E{beste:02d} – wird neu geladen")
+                info("  Reference subtitle " + ", ".join(f"E{x:02d}" for x in rest)
+                     + f" actually contains E{beste:02d} – downloading again")
                 continue
         if len(g) >= 3:
             # drei oder mehr Folgen mit demselben Text: höchstens eine kann stimmen -> alle neu laden
             verwerfen += folgen
             hinweise.append({"art": "verworfen", "folgen": folgen, "gleich_wie": None})
-            info(f"  {len(folgen)} Vergleichs-Untertitel sind identisch (" + ", ".join(f"E{x:02d}" for x in folgen[:8])
-                 + (" …" if len(folgen) > 8 else "") + ") – werden verworfen")
+            info(f"  {len(folgen)} reference subtitles are identical (" + ", ".join(f"E{x:02d}" for x in folgen[:8])
+                 + (" …" if len(folgen) > 8 else "") + ") – discarded")
             continue
         hinweise.append({"art": "unklar", "folgen": folgen})
-        info("  Achtung: Die Vergleichs-Untertitel " + ", ".join(f"E{x:02d}" for x in folgen)
-             + " sind fast gleich – einer davon ist vermutlich falsch")
+        info("  Warning: the reference subtitles " + ", ".join(f"E{x:02d}" for x in folgen)
+             + " are almost identical – one of them is probably wrong")
     return verwerfen, hinweise
 
 
@@ -1307,7 +1305,7 @@ class UntertitelCache:
         neu = bigramme(srt_zu_text(text))
         for alt in self.abgelehnte(ep):
             if neu and alt and aehnlichkeit(neu, alt) >= AEHNLICH_GRENZE:
-                info(f"    E{ep:02d}: derselbe falsche Untertitel wie zuvor – nicht übernommen")
+                info(f"    E{ep:02d}: same wrong subtitle as before – not used")
                 return False
         self.pfad(ep).write_text(text, encoding="utf-8")
         return True
@@ -1336,7 +1334,7 @@ def subdl_laden(api_key, tmdb_id, staffel, sprache, cache, fehlend):
     """SubDL: sucht Staffelpakete und Einzelfolgen, entpackt die ZIPs."""
     if not api_key or not fehlend:
         return
-    info("  SubDL: suche Untertitel ...")
+    info("  SubDL: searching subtitles ...")
     basis = {"api_key": api_key, "tmdb_id": tmdb_id, "type": "tv", "season_number": staffel,
              "languages": sprache.upper(), "subs_per_page": 30}
     gesehen = set()
@@ -1346,10 +1344,10 @@ def subdl_laden(api_key, tmdb_id, staffel, sprache, cache, fehlend):
                              params={**basis, **extra}, timeout=30)
             d = r.json()
         except Exception as e:
-            info(f"  SubDL-Fehler: {ohne_schluessel(e)}")
+            info(f"  SubDL error: {ohne_schluessel(e)}")
             return
         if not d.get("status"):
-            info(f"  SubDL: {d.get('error') or 'keine Treffer'}")
+            info(f"  SubDL: {d.get('error') or 'no results'}")
             continue
         for sub in d.get("subtitles", []):
             url = sub.get("url")
@@ -1366,12 +1364,12 @@ def subdl_laden(api_key, tmdb_id, staffel, sprache, cache, fehlend):
             try:
                 z = requests.get("https://dl.subdl.com" + url, timeout=60)
                 if z.status_code == 429:
-                    info("  SubDL: Download-Limit erreicht (zu viele Downloads) – versuche die nächste Quelle")
+                    info("  SubDL: download limit reached (too many downloads) – trying the next source")
                     return
                 z.raise_for_status()
                 archiv = zipfile.ZipFile(io.BytesIO(z.content))
             except Exception as e:
-                info(f"  SubDL: Download fehlgeschlagen ({ohne_schluessel(e)})")
+                info(f"  SubDL: download failed ({ohne_schluessel(e)})")
                 continue
             for name in archiv.namelist():
                 if not name.lower().endswith(".srt"):
@@ -1390,22 +1388,22 @@ def gestdown_laden(tvdb_id, staffel, sprache, cache, fehlend):
     """Gestdown (Untertitel von Addic7ed): kostenlos, ohne Konto, nur Serien. Braucht die TVDB-ID."""
     if not tvdb_id or not fehlend:
         return
-    info("  Gestdown: suche Untertitel ...")
+    info("  Gestdown: searching subtitles ...")
     basis = "https://api.gestdown.info"
     s = requests.Session()
     s.headers["User-Agent"] = USER_AGENT
     try:
         r = s.get(f"{basis}/shows/external/tvdb/{tvdb_id}", timeout=30)
         if r.status_code == 404:
-            info("  Gestdown: Serie nicht vorhanden")
+            info("  Gestdown: series not available")
             return
         r.raise_for_status()
         shows = r.json().get("shows", [])
     except Exception as e:
-        info(f"  Gestdown-Fehler: {ohne_schluessel(e)}")
+        info(f"  Gestdown error: {ohne_schluessel(e)}")
         return
     if not shows:
-        info("  Gestdown: Serie nicht vorhanden")
+        info("  Gestdown: series not available")
         return
     show_id = shows[0]["id"]
     sprachen = [SPRACHE_NAME.get(sprache, sprache), sprache]
@@ -1417,7 +1415,7 @@ def gestdown_laden(tvdb_id, staffel, sprache, cache, fehlend):
             try:
                 r = s.get(f"{basis}/subtitles/get/{show_id}/{staffel}/{ep}/{lang}", timeout=30)
                 if r.status_code == 429:
-                    info("  Gestdown: zu viele Anfragen, warte 10 s ...")
+                    info("  Gestdown: too many requests, waiting 10 s ...")
                     time.sleep(10)
                     r = s.get(f"{basis}/subtitles/get/{show_id}/{staffel}/{ep}/{lang}", timeout=30)
                 if not r.ok:
@@ -1434,10 +1432,10 @@ def gestdown_laden(tvdb_id, staffel, sprache, cache, fehlend):
                 if cache.speichern(ep, lese_textdatei(d.content)):
                     geladen += 1
             except Exception as e:
-                info(f"  Gestdown: Download E{ep:02d} fehlgeschlagen ({e})")
+                info(f"  Gestdown: download E{ep:02d} failed ({e})")
             break
         time.sleep(0.5)
-    info(f"  Gestdown: {geladen} Folgen geladen")
+    info(f"  Gestdown: {geladen} episodes downloaded")
 
 
 def _wartezeit(kopf, standard=10):
@@ -1459,7 +1457,7 @@ def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehle
     """SubSource: kostenloser API-Schlüssel, Download kommt als ZIP."""
     if not api_key or not fehlend:
         return
-    info("  SubSource: suche Untertitel ...")
+    info("  SubSource: searching subtitles ...")
     basis = "https://api.subsource.net/api/v1/"
     s = requests.Session()
     s.headers["User-Agent"] = USER_AGENT
@@ -1469,7 +1467,7 @@ def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehle
             r = s.get(basis + pfad, params={"api_key": api_key, **params}, timeout=60)
             if r.status_code == 429:
                 warte = _wartezeit(r.headers.get("X-RateLimit-Reset"))
-                info(f"  SubSource: Limit, warte {warte} s ...")
+                info(f"  SubSource: rate limit, waiting {warte} s ...")
                 time.sleep(warte)
                 continue
             return r
@@ -1482,10 +1480,10 @@ def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehle
         r.raise_for_status()
         treffer = r.json().get("data", [])
     except Exception as e:
-        info(f"  SubSource-Fehler: {ohne_schluessel(e)}")
+        info(f"  SubSource error: {ohne_schluessel(e)}")
         return
     if not treffer:
-        info("  SubSource: Serie nicht gefunden")
+        info("  SubSource: series not found")
         return
     movie_id = treffer[0]["movieId"]
     geladen = 0
@@ -1514,9 +1512,9 @@ def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehle
             if cache.speichern(ep, lese_textdatei(inhalt)):
                 geladen += 1
         except Exception as e:
-            info(f"  SubSource: E{ep:02d} fehlgeschlagen ({ohne_schluessel(e)})")
+            info(f"  SubSource: E{ep:02d} failed ({ohne_schluessel(e)})")
         time.sleep(1)
-    info(f"  SubSource: {geladen} Folgen geladen")
+    info(f"  SubSource: {geladen} episodes downloaded")
 
 
 class OpenSubtitles:
@@ -1543,12 +1541,12 @@ class OpenSubtitles:
                 self.basis = f"https://{d['base_url']}/api/v1"
             self.eingeloggt = True
         else:
-            info(f"  OpenSubtitles-Login fehlgeschlagen ({r.status_code}) – versuche ohne Login")
+            info(f"  OpenSubtitles login failed ({r.status_code}) – trying without login")
 
     def laden(self, tmdb_id, staffel, sprache, cache, fehlend):
         if not self.ok or not fehlend:
             return
-        info("  OpenSubtitles: suche Untertitel ...")
+        info("  OpenSubtitles: searching subtitles ...")
         self.login()
         kandidaten = {}  # ep -> (downloads, file_id)
         seite = 1
@@ -1557,7 +1555,7 @@ class OpenSubtitles:
                            params={"parent_tmdb_id": tmdb_id, "season_number": staffel,
                                    "languages": sprache, "page": seite}, timeout=30)
             if not r.ok:
-                info(f"  OpenSubtitles-Suche fehlgeschlagen ({r.status_code}): {r.text[:200]}")
+                info(f"  OpenSubtitles search failed ({r.status_code}): {r.text[:200]}")
                 return
             d = r.json()
             for eintrag in d.get("data", []):
@@ -1580,16 +1578,16 @@ class OpenSubtitles:
                 continue
             r = self.s.post(self.basis + "/download", json={"file_id": kandidaten[ep][1]}, timeout=30)
             if r.status_code in (406, 429) or (r.ok and not r.json().get("link")):
-                info("  OpenSubtitles: Tageslimit erreicht. Bereits geladene Untertitel bleiben "
-                     "gespeichert – morgen einfach erneut starten.")
+                info("  OpenSubtitles: daily limit reached. Subtitles already downloaded stay "
+                     "saved – just run again tomorrow.")
                 return
             if not r.ok:
-                info(f"  OpenSubtitles: Download E{ep:02d} fehlgeschlagen ({r.status_code})")
+                info(f"  OpenSubtitles: download E{ep:02d} failed ({r.status_code})")
                 continue
             d = r.json()
             datei = requests.get(d["link"], timeout=60)
             if cache.speichern(ep, lese_textdatei(datei.content)):
-                info(f"    E{ep:02d} geladen (noch {d.get('remaining', '?')} Downloads heute)")
+                info(f"    E{ep:02d} downloaded ({d.get('remaining', '?')} downloads left today)")
             time.sleep(1)
 
 
@@ -1631,9 +1629,9 @@ def rueckgaengig(ordner):
         plan = []
         for z in gruppe:
             if z["neu"] not in wandern:
-                info(f"  übersprungen: {z['neu']} (fehlt)")
+                info(f"  skipped: {z['neu']} (missing)")
             elif (ordner / z["alt"]).exists() and z["alt"] not in wandern:
-                info(f"  übersprungen: {z['neu']} ('{z['alt']}' existiert schon)")
+                info(f"  skipped: {z['neu']} ('{z['alt']}' already exists)")
             else:
                 plan.append((ordner / z["neu"], ordner / z["alt"]))
         zwischen = []
@@ -1657,7 +1655,7 @@ def rueckgaengig(ordner):
         ignore.unlink()
         ignore.parent.rmdir()
     log_datei.rename(log_datei.with_suffix(f".rueckgaengig_{int(time.time())}.csv"))
-    info("Fertig, alte Namen wiederhergestellt.")
+    info("Done, old names restored.")
 
 
 # --------------------------------------------------------------------------- #
@@ -1694,9 +1692,9 @@ def alte_daten_uebernehmen():
                     pass
             alt.rmdir()
         except OSError as e:
-            log(f"Alte Daten aus {alt} nicht vollständig übernommen: {e}")
+            log(f"Old data from {alt} not fully moved: {e}")
     if verschoben:
-        info(f"{verschoben} gespeicherte Dateien aus früheren Versionen nach {DATEN_ORDNER} übernommen.")
+        info(f"{verschoben} saved files from earlier versions moved to {DATEN_ORDNER}.")
 
 
 class Stoppuhr:
@@ -1713,7 +1711,7 @@ class Stoppuhr:
         if self.schritte and self.schritte[-1]["ende"] is None:
             self.schritte[-1]["ende"] = time.time()
             x = self.schritte[-1]
-            log(f"Schritt '{x['key']}': {x['ende'] - x['start']:.1f} s")
+            log(f"Step '{x['key']}': {x['ende'] - x['start']:.1f} s")
 
     def als_liste(self):
         jetzt = time.time()
@@ -1781,7 +1779,7 @@ def cache_leeren(art):
         if ordner.is_dir():
             anzahl += sum(1 for p in ordner.rglob("*") if p.is_file())
             shutil.rmtree(ordner, ignore_errors=True)
-    log(f"Cache geleert ({art}): {anzahl} Dateien")
+    log(f"Cache cleared ({art}): {anzahl} files")
     return anzahl
 
 
@@ -1900,7 +1898,7 @@ def leere_ordner_entfernen(ordner, kandidaten):
         while k != ordner and ordner in k.parents:
             try:
                 k.rmdir()  # klappt nur, wenn der Ordner leer ist
-                info(f"  leeren Ordner entfernt: {k.relative_to(ordner).as_posix()}")
+                info(f"  removed empty folder: {k.relative_to(ordner).as_posix()}")
             except OSError:
                 break
             k = k.parent
@@ -1920,7 +1918,7 @@ def untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden):
         fehlend = set(episoden) - set(cache.alle())
         if not fehlend:
             return
-        info(f"Lade Untertitel für {len(fehlend)} Folgen ...")
+        info(f"Downloading subtitles for {len(fehlend)} episodes ...")
         if quellen is None:
             imdb_id, tvdb_id = tmdb.externe_ids(tmdb_id)
             os_client = OpenSubtitles(k("opensubtitles", "api_key"), k("opensubtitles", "username"),
@@ -1941,7 +1939,7 @@ def untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden):
             try:
                 quelle(fehlend)
             except Exception as e:
-                info(f"  Quelle übersprungen wegen Fehler: {ohne_schluessel(e)}")
+                info(f"  Source skipped because of an error: {ohne_schluessel(e)}")
 
     laden()
     # Falsch beschriftete Downloads finden (z. B. 'E10' enthält E08) und durch andere Quellen ersetzen
@@ -1965,8 +1963,8 @@ def untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden):
     fehlend = sorted(set(episoden) - set(referenzen))
     for h in cache.hinweise:
         h["ersetzt"] = [x for x in h["folgen"] if x in referenzen] if h["art"] == "verworfen" else []
-    info(f"Untertitel vorhanden: {len(referenzen)}/{len(episoden)}"
-         + (f"  (fehlen: {', '.join(f'E{e:02d}' for e in fehlend)})" if fehlend else ""))
+    info(f"Reference subtitles available: {len(referenzen)}/{len(episoden)}"
+         + (f"  (missing: {', '.join(f'E{e:02d}' for e in fehlend)})" if fehlend else ""))
     return referenzen, cache
 
 
@@ -2025,10 +2023,10 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
     else:
         lange = [v for v in dauer.values() if v >= 5]
         median = statistics.median(lange) if lange else (statistics.median(dauer.values()) if dauer else 0)
-        herkunft = "Dateien über 5 min"
-    info(f"Typische Folgenlänge: {median:.0f} min ({herkunft}) – kürzer als {0.4 * median:.0f} min gilt als Extra, "
-         f"{1.7 * median:.0f}–{2.6 * median:.0f} min als mögliche Doppelfolge, länger als 'Alle abspielen'")
-    log("Dateien und Längen: " + ", ".join(f"{d.parent.name}/{d.name}"
+        herkunft = "files over 5 min"
+    info(f"Typical episode length: {median:.0f} min ({herkunft}) – shorter than {0.4 * median:.0f} min counts as extra, "
+         f"{1.7 * median:.0f}–{2.6 * median:.0f} min as possible double episode, longer as 'Play all'")
+    log("Files and lengths: " + ", ".join(f"{d.parent.name}/{d.name}"
                                             f"={dauer[d]:.1f}" for d in dateien))
     abgleich = Abgleich(referenzen)
 
@@ -2054,11 +2052,11 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         zu_lesen.append(d)
 
     n_parallel = anzahl_parallel(cfg)
-    info(f"Lese {len(zu_lesen)} Dateien ({n_parallel} gleichzeitig) ...")
+    info(f"Reading {len(zu_lesen)} files ({n_parallel} at a time) ...")
     phase("lesen")
 
     def lesen(d):
-        info(f"  lese {d.name} ({dauer[d]:.0f} min{', Doppelfolge?' if d in doppel_kandidaten else ''}) ...")
+        info(f"  reading {d.name} ({dauer[d]:.0f} min{', double episode?' if d in doppel_kandidaten else ''}) ...")
         log(f"--- {d.name}")
         t0 = time.time()
         try:
@@ -2066,7 +2064,7 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
             text, quelle = leser.text_lesen(d, metas[d], ist_eindeutig, nur_ganz=d in doppel_kandidaten)
             return text, quelle, None, time.time() - t0
         except Exception as e:
-            log(f"Fehler bei {d.name}: {traceback.format_exc()}")
+            log(f"Error with {d.name}: {traceback.format_exc()}")
             return None, None, e, time.time() - t0
 
     if fortschritt:
@@ -2081,10 +2079,10 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         if fehler is not None:
             if "gar keine Untertitel" in str(fehler):
                 hinweise[d] = "gar keine Untertitel – vermutlich Extra"
-                info(f"      {d.name}: keine Untertitel – vermutlich Extra")
+                info(f"      {d.name}: no subtitles – probably an extra")
             else:
                 hinweise[d] = f"Fehler: {fehler}"
-                info(f"      {d.name}: Fehler: {fehler}")
+                info(f"      {d.name}: error: {fehler}")
             doppel_kandidaten.discard(d)
             continue
         if not referenzen:
@@ -2092,7 +2090,7 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         scores[d] = abgleich.bewerte(text)
         quellen[d] = quelle
         best = max(scores[d], key=scores[d].get)
-        info(f"      {d.name}: {quelle}, bester Treffer E{best:02d} ({scores[d][best]:.0%})")
+        info(f"      {d.name}: {quelle}, best match E{best:02d} ({scores[d][best]:.0%})")
         top = sorted(scores[d].items(), key=lambda x: -x[1])[:3]
         log(f"  {d.name} Top 3: " + ", ".join(f"E{e:02d}={v:.1%}" for e, v in top))
         # Ganze Datei gelesen, aber zu keiner Folge passend (z. B. Doku, Making-of): Extra.
@@ -2100,7 +2098,7 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         if (scores[d][best] < min_score and "ganze Datei" in (quelle or "") and d not in doppel_kandidaten
                 and all(ep in referenzen for ep in episoden)):
             hinweise[d] = f"kein Treffer: passt zu keiner Folge (beste E{best:02d} mit {scores[d][best]:.0%}) – vermutlich Extra"
-            info(f"      {d.name}: passt zu keiner Folge – vermutlich Extra (Doku, Making-of …)")
+            info(f"      {d.name}: matches no episode – probably an extra (documentary, making-of …)")
             kein_treffer[d] = scores.pop(d)
     if fortschritt:
         fortschritt(len(dateien), len(dateien), "")
@@ -2132,17 +2130,17 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
                 and wert(b) >= min_score and wert(b) - wert(c) >= min_abstand):
             erste = min(a, b)
             zuordnung[d], doppel[d], sicherheit[d] = erste, [erste, erste + 1], "OK"
-            info(f"      {d.name}: Doppelfolge E{erste:02d}+E{erste + 1:02d} ({wert(erste):.0%} / {wert(erste + 1):.0%})")
+            info(f"      {d.name}: double episode E{erste:02d}+E{erste + 1:02d} ({wert(erste):.0%} / {wert(erste + 1):.0%})")
         elif (a is not None and a not in belegt and a + 1 in episoden and a + 1 not in referenzen
               and a + 1 not in belegt and wert(a) >= min_score and wert(a) - wert(b) >= min_abstand):
             # für die zweite Hälfte gibt es keinen Vergleichs-Untertitel -> vermutlich Doppelfolge, bitte prüfen
             zuordnung[d], doppel[d], sicherheit[d] = a, [a, a + 1], "AU"
-            info(f"      {d.name}: vermutlich Doppelfolge E{a:02d}+E{a + 1:02d} (für E{a + 1:02d} kein Vergleich)")
+            info(f"      {d.name}: probably double episode E{a:02d}+E{a + 1:02d} (no reference for E{a + 1:02d})")
         elif a is not None and a not in belegt and wert(a) >= min_score and wert(a) - wert(b) >= min_abstand:
             zuordnung[d], sicherheit[d] = a, "OK"   # eine (lange) Folge
         else:
             hinweise[d] = f"übersprungen: {dauer[d]:.0f} min – vermutlich 'Alle abspielen'-Titel"
-            info(f"      {d.name}: Folgen schon einzeln vorhanden – vermutlich 'Alle abspielen'-Titel")
+            info(f"      {d.name}: episodes already present separately – probably a 'Play all' title")
             scores.pop(d, None)
 
     # Ausschluss: genau eine Datei und eine Folge ohne Vergleichs-Untertitel übrig
@@ -2184,7 +2182,7 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
             "top": sorted(sc.items(), key=lambda x: -x[1])[:3],
             "dauer": dauer.get(d, 0), "zeit": round(zeit.get(d, 0), 2),
         })
-    log("=== Ergebnis ===")
+    log("=== Result ===")
     for e in ergebnisse:
         ziel = ("+".join(f"E{x:02d}" for x in e["doppel"]) if e["doppel"] else f"E{e['ep']:02d}" if e["ep"]
                 else "Extra" if ist_extra_vorschlag(e) else "bleibt liegen")
@@ -2237,7 +2235,7 @@ def _untertitel_anzahlen(leser, datei, meta):
                 if anzahl[t["id"]] is None and str(t["properties"].get("uid")) in nach_uid:
                     anzahl[t["id"]] = nach_uid[str(t["properties"].get("uid"))]
         except Exception as e:
-            log(f"Sprachprüfung: Tags von {Path(datei).name} nicht lesbar: {e}")
+            log(f"Language check: tags of {Path(datei).name} not readable: {e}")
     for t in subs:
         if anzahl[t["id"]] is None:
             anzahl[t["id"]] = t["properties"].get("num_index_entries")
@@ -2286,7 +2284,7 @@ def tesseract_sprache_laden(sprache3):
     if ziel.exists():
         return True
     url = f"https://raw.githubusercontent.com/tesseract-ocr/tessdata/main/{sprache3}.traineddata"
-    info(f"Tesseract-Sprachpaket „{sprache3}“ fehlt – lade es herunter (einmalig, ca. 15 MB) ...")
+    info(f"Tesseract language pack \"{sprache3}\" missing – downloading it (once, about 15 MB) ...")
     try:
         TESSDATA_ORDNER.mkdir(parents=True, exist_ok=True)
         r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=180)
@@ -2296,10 +2294,10 @@ def tesseract_sprache_laden(sprache3):
         tmp = ziel.with_suffix(".tmp")
         tmp.write_bytes(r.content)
         tmp.replace(ziel)
-        info(f"  gespeichert: {ziel}")
+        info(f"  saved: {ziel}")
         return True
     except Exception as e:
-        info(f"  Download fehlgeschlagen: {e}")
+        info(f"  download failed: {e}")
         return False
 
 
@@ -2313,7 +2311,7 @@ def sprache_waehlen(cfg, dateien):
     try:
         leser = MkvLeser(cfg)
     except BaseException as e:
-        log(f"Sprachprüfung übersprungen: {e}")
+        log(f"Language check skipped: {e}")
         return cfg, None
     lang_dateien = []
     for d in dateien:
@@ -2322,16 +2320,16 @@ def sprache_waehlen(cfg, dateien):
         try:
             meta = leser.untersuchen(Path(d))
         except Exception as e:
-            log(f"Sprachprüfung: {Path(d).name}: {e}")
+            log(f"Language check: {Path(d).name}: {e}")
             continue
         minuten = MkvLeser.dauer_minuten(meta)
         if minuten < SPRACHE_MIN_MINUTEN:
             continue
         werte = _spuren_pro_sprache(meta, minuten, _untertitel_anzahlen(leser, d, meta))
         if werte is None:
-            log(f"Sprachprüfung: {Path(d).name}: keine Anzahl-Angaben in den Spuren – keine Prüfung möglich")
+            log(f"Language check: {Path(d).name}: no subtitle counts in the tracks – check not possible")
             return cfg, None
-        log(f"Sprachprüfung: {Path(d).name} ({minuten:.0f} min): "
+        log(f"Language check: {Path(d).name} ({minuten:.0f} min): "
             + ", ".join(f"{k} {v:.1f}/min" for k, v in sorted(werte.items())))
         lang_dateien.append(werte)
     if not lang_dateien:
@@ -2340,7 +2338,7 @@ def sprache_waehlen(cfg, dateien):
     eigen = statistics.mean(w.get(von, 0) for w in lang_dateien)
     installiert = tesseract_sprachen(cfg)
     reihenfolge = [x for x in ["de", "en"] + list(SPRACHE_3) if x != von]
-    nach, grund = None, "keine andere Sprache hat deutlich mehr Untertitel"
+    nach, grund, paket = None, "no other language has clearly more subtitles", None
     for kand in dict.fromkeys(reihenfolge):
         groesser = sum(1 for w in lang_dateien
                        if w.get(kand, 0) >= max(VIEL_GROESSER * w.get(von, 0), NUR_EINBLENDUNGEN_PRO_MIN))
@@ -2348,8 +2346,9 @@ def sprache_waehlen(cfg, dateien):
             continue
         if installiert is not None and SPRACHE_3.get(kand, kand) not in installiert \
                 and not tesseract_sprache_laden(SPRACHE_3.get(kand, kand)):
-            grund = (f"{SPRACHE_DE.get(kand, kand)} hätte viel mehr Untertitel, aber das Tesseract-Sprachpaket "
-                     f"„{SPRACHE_3.get(kand, kand)}“ fehlt und konnte nicht geladen werden")
+            paket = kand
+            grund = (f"{SPRACHE_NAME.get(kand, kand)} would have far more subtitles, but the Tesseract language pack "
+                     f"\"{SPRACHE_3.get(kand, kand)}\" is missing and could not be downloaded")
             continue
         nach = kand
         break
@@ -2358,16 +2357,16 @@ def sprache_waehlen(cfg, dateien):
     if not nach:
         if eigen >= NUR_EINBLENDUNGEN_PRO_MIN:
             return cfg, None   # eigene Spur ist normal groß – kein Sprachproblem
-        info(f"\n⚠ WARNUNG: Die Untertitel-Spur „{SPRACHE_DE.get(von, von)}“ enthält nur Einblendungen "
-             f"(im Schnitt {eigen:.1f} Untertitel pro Minute) – Erkennung wird unsicher ({grund}).")
-        return cfg, {"art": "nur_einblendungen", "grund": grund, **basis}
+        info(f"\n⚠ WARNING: The {SPRACHE_NAME.get(von, von)} subtitle track only contains captions "
+             f"(on average {eigen:.1f} subtitles per minute) – recognition will be unreliable ({grund}).")
+        return cfg, {"art": "nur_einblendungen", "paket_fehlt": paket, **basis}
     neu = configparser.ConfigParser(interpolation=None)
     neu.read_dict({abschnitt: dict(cfg.items(abschnitt, raw=True)) for abschnitt in cfg.sections()})
     neu.set("allgemein", "sprache", nach)
     andere = statistics.mean(w.get(nach, 0) for w in lang_dateien)
-    info(f"\n⚠ WARNUNG: Mit der Untertitel-Spur „{SPRACHE_DE.get(von, von)}“ wurde kaum eine Folge erkannt "
-         f"(im Schnitt {eigen:.1f} Untertitel pro Minute). Die Spur „{SPRACHE_DE.get(nach, nach)}“ hat viel mehr "
-         f"({andere:.1f} pro Minute) – es wird noch einmal mit {SPRACHE_DE.get(nach, nach)} verglichen.")
+    info(f"\n⚠ WARNING: Hardly any episode was recognised with the {SPRACHE_NAME.get(von, von)} subtitle track "
+         f"(on average {eigen:.1f} subtitles per minute). The {SPRACHE_NAME.get(nach, nach)} track has far more "
+         f"({andere:.1f} per minute) – comparing again with {SPRACHE_NAME.get(nach, nach)}.")
     return neu, {"art": "sprache_gewechselt", "nach": nach, "nach_min": round(andere, 1), **basis}
 
 
@@ -2394,14 +2393,14 @@ def srt_vorbereiten(cfg, ergebnisse, fortschritt=None, abbrechen=None):
     if not kandidaten:
         return 0
     leser = MkvLeser(cfg)
-    info(f"Untertitel als .srt vorbereiten: {len(kandidaten)} Dateien ...")
+    info(f"Preparing subtitles as .srt: {len(kandidaten)} files ...")
 
     def arbeit(i):
         e = kandidaten[i]
         try:
             return leser.srt_holen(e["datei"], leser.untersuchen(e["datei"]))
         except Exception as ex:
-            log(f"  .srt für {e['datei'].name} fehlgeschlagen: {ex}")
+            log(f"  .srt for {e['datei'].name} failed: {ex}")
             return None
 
     erg = parallel_ausfuehren(
@@ -2413,7 +2412,7 @@ def srt_vorbereiten(cfg, ergebnisse, fortschritt=None, abbrechen=None):
             e["srt"] = str(erg[i])
             e["srt_endung"] = srt_endung(cfg)   # Sprache kann für diesen Durchgang umgestellt sein
             n += 1
-    info(f"  {n} von {len(kandidaten)} .srt fertig")
+    info(f"  {n} of {len(kandidaten)} .srt done")
     return n
 
 
@@ -2603,13 +2602,13 @@ def discdb_abgleichen(cfg, tmdb_id, serienname, staffel, ergebnisse, bericht=Non
     try:
         daten = discdb_serie(tmdb_id, serienname)
     except Exception as e:
-        log(f"TheDiscDB nicht erreichbar: {traceback.format_exc()}")
+        log(f"TheDiscDB not reachable: {traceback.format_exc()}")
         bericht.update(status="fehler", fehler=str(e))
-        info(f"TheDiscDB: nicht erreichbar ({e})")
+        info(f"TheDiscDB: not reachable ({e})")
         return bericht
     if not daten or not daten.get("releases"):
         bericht.update(status="serie_fehlt")
-        info("TheDiscDB: Serie nicht in der Datenbank")
+        info("TheDiscDB: series not in the database")
         return bericht
     dateien = []
     for i, e in enumerate(ergebnisse):
@@ -2621,7 +2620,7 @@ def discdb_abgleichen(cfg, tmdb_id, serienname, staffel, ergebnisse, bericht=Non
     rel, zuordnung = discdb_zuordnen(dateien, daten["releases"])
     if not rel:
         bericht.update(status="disc_fehlt", ausgaben=len(daten["releases"]))
-        info(f"TheDiscDB: keine der {len(daten['releases'])} Ausgaben passt zu den Dateien")
+        info(f"TheDiscDB: none of the {len(daten['releases'])} releases matches the files")
         return bericht
     vergeben = {f for e in ergebnisse if e.get("ep") for f in (e.get("doppel") or [e["ep"]])}
     gleich = anders = hinweise = 0
@@ -2642,19 +2641,19 @@ def discdb_abgleichen(cfg, tmdb_id, serienname, staffel, ergebnisse, bericht=Non
                 # wie eine unsichere Zuordnung: Vorschlag bleibt sichtbar, die Datei wird aber nicht angefasst
                 e["status"], e["vorschlag"], e["ep"], e["doppel"] = "??", folgen[0], None, None
                 e["hinweis"] = (e.get("hinweis") or "") + f" TheDiscDB: laut Disc ist das E{t['ep']:02d}"
-                info(f"      {e['datei'].name}: TheDiscDB sagt E{t['ep']:02d}, erkannt wurde "
-                     f"{'+'.join(f'E{f:02d}' for f in folgen)} – bitte prüfen")
+                info(f"      {e['datei'].name}: TheDiscDB says E{t['ep']:02d}, recognised was "
+                     f"{'+'.join(f'E{f:02d}' for f in folgen)} – please check")
         elif not folgen and ist_folge and t["ep"] not in vergeben:
             db["urteil"] = "hinweis"
             hinweise += 1
-            info(f"      {e['datei'].name}: TheDiscDB schlägt E{t['ep']:02d} vor")
+            info(f"      {e['datei'].name}: TheDiscDB suggests E{t['ep']:02d}")
         else:
             db["urteil"] = "info"
         e["discdb"] = db
     bericht.update(status="ok", ausgabe=rel["titel"], jahr=rel.get("jahr"), treffer=len(zuordnung),
                    dateien=len(ergebnisse), gleich=gleich, anders=anders, hinweise=hinweise)
-    info(f"TheDiscDB: Ausgabe „{rel['titel']}“ – {len(zuordnung)} Dateien gefunden, {gleich} bestätigt, "
-         f"{anders} abweichend, {hinweise} Vorschläge")
+    info(f"TheDiscDB: release \"{rel['titel']}\" – {len(zuordnung)} files found, {gleich} confirmed, "
+         f"{anders} different, {hinweise} suggestions")
     return bericht
 
 
@@ -2701,8 +2700,8 @@ def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=
             b["andere_sprache"] += 1
         else:
             b["ohne_ut"] += 1
-    info(f"\nExtras: {len(extras)} – {b['mit_ut']} mit Untertiteln ({b['sprache']}), "
-         f"{b['andere_sprache']} nur andere Sprache, {b['ohne_ut']} ohne, {b['alle_abspielen']} 'Alle abspielen'")
+    info(f"\nExtras: {len(extras)} – {b['mit_ut']} with subtitles ({b['sprache']}), "
+         f"{b['andere_sprache']} other language only, {b['ohne_ut']} without, {b['alle_abspielen']} 'Play all'")
     if not kandidaten:
         b["grund"] = "keine_untertitel"
         return {}
@@ -2711,13 +2710,13 @@ def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=
     try:
         d = tmdb._get(f"/tv/{tmdb_id}/season/0")
     except Exception as ex:
-        log(f"Specials: keine Staffel 0 bei TMDB ({ex})")
+        log(f"Specials: no season 0 on TMDB ({ex})")
         d = {}
     alle = {e["episode_number"]: e.get("name") or f"Special {e['episode_number']}" for e in d.get("episodes", [])}
     b["tmdb_specials"] = len(alle)
     if not alle:
         b["grund"] = "keine_specials"
-        info("Specials: TMDB kennt keine Specials zu dieser Serie")
+        info("Specials: TMDB has no specials for this series")
         return {}
     # nur Specials mit passender Länge (spart Untertitel-Downloads), höchstens 30
     laengen = [e["dauer"] for e in kandidaten]
@@ -2730,16 +2729,16 @@ def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=
     b["passend"] = len(passend)
     if not passend:
         b["grund"] = "keine_passenden"
-        info("Specials: kein Special hat eine passende Länge")
+        info("Specials: no special has a matching length")
         return alle
 
     # 3. Vergleichs-Untertitel der Specials laden und vergleichen
-    info(f"Specials: vergleiche {len(kandidaten)} Extras mit {len(passend)} Specials von TMDB ...")
+    info(f"Specials: comparing {len(kandidaten)} extras with {len(passend)} specials from TMDB ...")
     referenzen, _ = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, 0, passend)
     b["referenzen"] = len(referenzen)
     if not referenzen:
         b["grund"] = "keine_vergleiche"
-        info("Specials: keine Vergleichs-Untertitel gefunden")
+        info("Specials: no reference subtitles found")
         return alle
     abgleich = Abgleich(referenzen)
     min_abstand = cfg.getfloat("allgemein", "min_abstand", fallback=0.05)
@@ -2767,7 +2766,7 @@ def specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse, fortschritt=
             treffer += 1
             info(f"  {kandidaten[i]['datei'].name} = Special S00E{ep:02d} {alle.get(ep, '')} ({sc[ep]:.0%})")
     b["treffer"] = treffer
-    info(f"Specials: {treffer} von {len(kandidaten)} Extras erkannt")
+    info(f"Specials: {treffer} of {len(kandidaten)} extras recognised")
     return alle
 
 
@@ -2881,8 +2880,8 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
     auswahl = [s for s in sorted(gruppen, key=lambda s: (s == 0, s)) if staffeln is None or s in set(staffeln)]
     gesamt, erledigt = sum(len(gruppen[s]) for s in auswahl), 0
     bericht = {"serie": serienname, "staffeln": [], "ohne_nummer": ohne, "abgebrochen": False}
-    info(f"Prüfe {serienname}: {len(auswahl)} Staffeln, {gesamt} Dateien"
-         + (f" ({len(ohne)} Dateien ohne Folgennummer im Namen)" if ohne else ""))
+    info(f"Checking {serienname}: {len(auswahl)} seasons, {gesamt} files"
+         + (f" ({len(ohne)} files without episode number in the name)" if ohne else ""))
     if not auswahl:
         return bericht
     leser = MkvLeser(cfg)
@@ -2896,8 +2895,8 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
         st = {"staffel": s, "folgen": 0, "referenzen": 0, "fehler": None, "fehlend": [], "titel": {},
               "dateien": []}
         bericht["staffeln"].append(st)
-        info(f"\n=== Staffel {s}: {len(gruppen[s])} Dateien ===")
-        log(f"=== Prüfen Staffel {s}")
+        info(f"\n=== Season {s}: {len(gruppen[s])} files ===")
+        log(f"=== Check season {s}")
         try:
             episoden = tmdb.staffel(tmdb_id, s)
         except Exception as e:
@@ -2940,8 +2939,8 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
             """Liest eine Datei (läuft parallel). Ergebnis: Text oder None; Fehler landen im Eintrag."""
             e = eintraege[i]
             d, folgen = e["datei"], e["name_folgen"]
-            info(f"  lese {relativ(ordner, d)} ...")
-            log(f"--- {relativ(ordner, d)}  (Name: {', '.join(f'E{f:02d}' for f in folgen)})")
+            info(f"  reading {relativ(ordner, d)} ...")
+            log(f"--- {relativ(ordner, d)}  (name: {', '.join(f'E{f:02d}' for f in folgen)})")
             t0 = time.time()
             try:
                 meta = leser.untersuchen(d)
@@ -3017,8 +3016,8 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
                                                                 (folgen[0], folgen[0] + 1)] or [0]))
             if e["status"] == "falsch":
                 e["abstand"] = best_wert - zweit_wert
-            info(f"      {e['datei'].name}: {e['status']}: Name E{folgen[0]:02d} ({name_wert:.0%}), "
-                 f"Inhalt am ehesten E{best:02d} ({best_wert:.0%})")
+            info(f"      {e['datei'].name}: {e['status']}: name E{folgen[0]:02d} ({name_wert:.0%}), "
+                 f"content most likely E{best:02d} ({best_wert:.0%})")
 
         _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen)
 
@@ -3032,27 +3031,27 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
             continue
         cfg2, hinweis = sprache_waehlen(cfg, [e["datei"] for e in lang])
         if cfg2 is not cfg:
-            info(f"\n=== Staffel {st['staffel']}: zweiter Versuch mit {hinweis['nach']} ===")
+            info(f"\n=== Season {st['staffel']}: second try with {hinweis['nach']} ===")
             b2 = serie_pruefen(cfg2, tmdb, tmdb_id, serienname, ordner, staffeln=[st["staffel"]],
                                abbrechen=abbrechen, sprache_versuch=False)
             st2 = (b2["staffeln"] or [None])[0]
             if st2 and not b2["abgebrochen"] and gut(st2) > gut(st):
                 bericht["staffeln"][nr] = st = st2
             else:
-                info(f"⚠ Auch mit {hinweis['nach']} nicht besser – bleibe bei {hinweis['von']}.")
+                info(f"⚠ Not better with {hinweis['nach']} either – keeping {hinweis['von']}.")
                 hinweis = {**hinweis, "art": "nicht_besser"}
         st["sprache"] = hinweis
 
     if fortschritt:
         fortschritt(erledigt, gesamt, "")
-    log("=== Prüf-Ergebnis ===")
+    log("=== Check result ===")
     for st in bericht["staffeln"]:
         for e in st["dateien"]:
             if e["status"] != "ok":
                 log(f"  S{st['staffel']:02d} {relativ(ordner, e['datei'])}: {e['status']} "
-                    f"ist={e['ist']} {e['score_ist']:.0%} name={e['score_name']:.0%} {e['hinweis'][:80]}")
+                    f"is={e['ist']} {e['score_ist']:.0%} name={e['score_name']:.0%} {e['hinweis'][:80]}")
         if st["fehlend"]:
-            log(f"  S{st['staffel']:02d} fehlt: {', '.join(f'E{x:02d}' for x in st['fehlend'])}")
+            log(f"  S{st['staffel']:02d} missing: {', '.join(f'E{x:02d}' for x in st['fehlend'])}")
     return bericht
 
 
@@ -3170,19 +3169,19 @@ def aussortierte_loeschen(ordner, dateien):
     for rel in dateien:
         p = (ordner / rel)
         if basis not in p.resolve().parents or not p.is_file() or p.name == ".ignore":
-            info(f"  übersprungen (nicht in {AUSSORTIERT_ORDNER}): {rel}")
+            info(f"  skipped (not in {AUSSORTIERT_ORDNER}): {rel}")
             continue
         g = p.stat().st_size
         p.unlink()
         anzahl, groesse = anzahl + 1, groesse + g
         leer.append(p.parent)
-        info(f"  gelöscht: {rel}")
+        info(f"  deleted: {rel}")
     leere_ordner_entfernen(ordner, leer)
     ignore = basis / ".ignore"
     if ignore.exists() and [x.name for x in basis.iterdir()] == [".ignore"]:
         ignore.unlink()
         basis.rmdir()
-    log(f"Endgültig gelöscht: {anzahl} Dateien, {groesse / 1e9:.2f} GB")
+    log(f"Permanently deleted: {anzahl} files, {groesse / 1e9:.2f} GB")
     return anzahl, groesse
 
 
@@ -3471,7 +3470,7 @@ def serienordner_rueckgaengig():
             info(f"  {neu.name} -> {alt.name}")
             n += 1
         else:
-            info(f"  übersprungen: {neu.name}")
+            info(f"  skipped: {neu.name}")
     rest = [z for z in zeilen if z["zeit"] != letzte]
     with open(ORDNER_LOG, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, delimiter=";")
@@ -3546,37 +3545,37 @@ def pruef_bericht_ausgeben(ordner, bericht):
         ok = sum(1 for e in st["dateien"] if e["status"] in ("ok", "zaehlung"))
         schlecht = [e for e in st["dateien"] if e["status"] not in ("ok", "zaehlung")]
         for f, d in st.get("in_doppel", {}).items():
-            info(f"  i E{f:02d} steckt vermutlich in {d} (Datei ist doppelt so lang)")
-        info(f"Staffel {st['staffel']}: {ok}/{len(st['dateien'])} passen"
+            info(f"  i E{f:02d} is probably inside {d} (file is twice as long)")
+        info(f"Season {st['staffel']}: {ok}/{len(st['dateien'])} match"
              + (f" · {st['fehler']}" if st["fehler"] else "")
-             + (f" · fehlt: {', '.join(f'E{x:02d}' for x in st['fehlend'])}" if st["fehlend"] else ""))
+             + (f" · missing: {', '.join(f'E{x:02d}' for x in st['fehlend'])}" if st["fehlend"] else ""))
         for e in schlecht:
             probleme += 1
             name = ", ".join(f"E{f:02d}" for f in e["name_folgen"])
-            text = {"falsch": f"ist eigentlich E{(e['ist'] or 0):02d} ({e['score_ist']:.0%})",
-                    "unsicher": f"unsicher – Name {e['score_name']:.0%}, am ehesten E{(e['ist'] or 0):02d} "
+            text = {"falsch": f"is actually E{(e['ist'] or 0):02d} ({e['score_ist']:.0%})",
+                    "unsicher": f"uncertain – name {e['score_name']:.0%}, most likely E{(e['ist'] or 0):02d} "
                                 f"({e['score_ist']:.0%})",
-                    "doppelt": "Inhalt doppelt vorhanden",
-                    "unbekannt": "Folge gibt es laut TMDB nicht",
-                    "nicht_pruefbar": "nicht prüfbar (" + ("keine Untertitel" if e["keine_untertitel"]
-                                                         else "kein Vergleichs-Untertitel") + ")",
-                    "fehler": f"Fehler: {e['hinweis']}"}.get(e["status"], e["status"])
-            extra = (f" · vertauscht mit {e['vertauscht_mit']}" if e["vertauscht_mit"] else "") \
-                + (f" · gibt es schon als {e['inhalt_schon_da']}" if e["inhalt_schon_da"] else "") \
-                + (f" · Vorschlag: {Path(e['vorschlag']).name}" if e["vorschlag"] else "")
+                    "doppelt": "content exists twice",
+                    "unbekannt": "episode does not exist on TMDB",
+                    "nicht_pruefbar": "not checkable (" + ("no subtitles" if e["keine_untertitel"]
+                                                         else "no reference subtitle") + ")",
+                    "fehler": f"error: {e['hinweis']}"}.get(e["status"], e["status"])
+            extra = (f" · swapped with {e['vertauscht_mit']}" if e["vertauscht_mit"] else "") \
+                + (f" · already exists as {e['inhalt_schon_da']}" if e["inhalt_schon_da"] else "") \
+                + (f" · suggestion: {Path(e['vorschlag']).name}" if e["vorschlag"] else "")
             info(f"  ✗ {relativ(ordner, e['datei'])}  [Name: {name}]  {text}{extra}")
     for st in bericht["staffeln"]:
         for e in st["dateien"]:
             if e["status"] == "zaehlung":
-                info(f"  i {relativ(ordner, e['datei'])}: TMDB zählt anders – "
-                     + (f"passt zu den Untertiteln für E{e['name_folgen'][0]:02d}" if e["zaehlung"] == "bestaetigt"
-                        else f"gehört bei TMDB zu E{e['ist']:02d} (Teile zusammengefasst)"))
+                info(f"  i {relativ(ordner, e['datei'])}: TMDB numbers differently – "
+                     + (f"matches the subtitles for E{e['name_folgen'][0]:02d}" if e["zaehlung"] == "bestaetigt"
+                        else f"belongs to E{e['ist']:02d} on TMDB (parts merged)"))
     if bericht["ohne_nummer"]:
-        info(f"\n{len(bericht['ohne_nummer'])} Dateien ohne S01E01 im Namen (nicht geprüft):")
+        info(f"\n{len(bericht['ohne_nummer'])} files without S01E01 in the name (not checked):")
         for d in bericht["ohne_nummer"][:20]:
             info(f"  · {relativ(ordner, d)}")
     info("=" * 100)
-    info("Alles passt." if not probleme else f"{probleme} Dateien passen nicht oder sind unsicher.")
+    info("Everything matches." if not probleme else f"{probleme} files do not match or are uncertain.")
     return probleme
 
 
@@ -3750,7 +3749,7 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
             ziel = ziel.with_name(f"{Path(rel).stem} ({nr}){Path(rel).suffix}")
             nr += 1
         belegt.add(ziel.as_posix().lower())
-        info(f"  {relativ(ordner, b)} heißt schon so – kommt nach {AUSSORTIERT_ORDNER}")
+        info(f"  {relativ(ordner, b)} already has this name – moving it to {AUSSORTIERT_ORDNER}")
         ziele.insert(0, (b, ziel))
     # Untertitel-Dateien neben den Videos ziehen mit um
     quellen = {d.resolve() for d, _ in ziele}
@@ -3764,7 +3763,7 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
     ziel_pfade = {z.resolve() for _, z in ziele}
     for b, b_ziel in begleiter:
         if (b_ziel.exists() and b_ziel.resolve() not in alle_quellen) or b_ziel.resolve() in ziel_pfade:
-            info(f"  {relativ(ordner, b)} bleibt liegen – {b_ziel.name} gibt es schon")
+            info(f"  {relativ(ordner, b)} stays – {b_ziel.name} already exists")
             continue
         ziele.append((b, b_ziel))
         ziel_pfade.add(b_ziel.resolve())
@@ -3799,7 +3798,7 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
             try:
                 shutil.copyfile(quelle, srt)
             except OSError as e:
-                info(f"  {srt.name}: konnte nicht gespeichert werden ({e})")
+                info(f"  {srt.name}: could not be saved ({e})")
                 continue
             w.writerow(["", relativ(ordner, srt), zeit])
             info(f"  + {relativ(ordner, srt)}")
@@ -3818,23 +3817,23 @@ def main_pruefen(cfg, ordner, args):
         tmdb_id, serienname = args.tmdb_id, tmdb.serie(args.tmdb_id)
     else:
         tmdb_id, serienname = tmdb.serie_suchen(args.serie or ordner.name)
-    info(f"Serie: {serienname} (TMDB {tmdb_id})")
+    info(f"Series: {serienname} (TMDB {tmdb_id})")
     bericht = serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner,
                             staffeln=[args.staffel] if args.staffel is not None else None)
     pruef_bericht_ausgeben(ordner, bericht)
     pruefung_merken(ordner, serienname, tmdb_id, bericht)
-    info(f"Dauer: {time.time() - t0:.0f} s")
+    info(f"Duration: {time.time() - t0:.0f} s")
     plan = [(e["datei"], e["vorschlag"]) for st in bericht["staffeln"] for e in st["dateien"] if e["vorschlag"]]
     if not plan:
         return
     if not args.ausfuehren:
-        info(f"\n{len(plan)} Korrektur-Vorschläge. Zum Umbenennen denselben Befehl mit --ausfuehren starten.")
+        info(f"\n{len(plan)} correction suggestions. To rename, run the same command with --ausfuehren.")
         return
     try:
         umbenennen_ausfuehren(ordner, plan)
     except RuntimeError as e:
-        sys.exit(f"Abbruch: {e}")
-    info(f"\nKorrigiert. Rückgängig:  python series_renamer.py \"{ordner}\" --rueckgaengig")
+        sys.exit(f"Aborted: {e}")
+    info(f"\nCorrected. Undo:  python series_renamer.py \"{ordner}\" --rueckgaengig")
 
 
 def main():
@@ -3856,8 +3855,8 @@ def main():
 
     ordner = Path(args.ordner)
     if not ordner.is_dir():
-        log(f"Ordner nicht gefunden: {ordner}")
-        sys.exit(f"Ordner nicht gefunden: {ordner}")
+        log(f"Folder not found: {ordner}")
+        sys.exit(f"Folder not found: {ordner}")
     if args.rueckgaengig:
         return rueckgaengig(ordner)
 
@@ -3866,10 +3865,10 @@ def main():
         return main_pruefen(cfg, ordner, args)
     staffel = args.staffel or staffel_aus_ordner(ordner)
     if staffel is None:
-        sys.exit("Staffel nicht erkennbar – bitte mit --staffel angeben.")
+        sys.exit("Season not recognisable – please give it with --staffel.")
     dateien = mkv_dateien(ordner)
     if not dateien:
-        sys.exit("Keine MKV-Dateien im Ordner.")
+        sys.exit("No MKV files in the folder.")
 
     uhr = Stoppuhr()
     uhr.schritt("tmdb")
@@ -3882,14 +3881,14 @@ def main():
         tmdb_id, serienname = tmdb.serie_suchen(args.serie or ordner.parent.name)
     episoden = tmdb.staffel(tmdb_id, staffel)
     jahr_holen(tmdb, tmdb_id, serienname)
-    info(f"Serie: {serienname} (TMDB {tmdb_id}), Staffel {staffel}: {len(episoden)} Folgen, "
-         f"{len(dateien)} MKV-Dateien")
+    info(f"Series: {serienname} (TMDB {tmdb_id}), season {staffel}: {len(episoden)} episodes, "
+         f"{len(dateien)} MKV files")
 
     uhr.schritt("untertitel")
     referenzen, cache = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden)
     if not referenzen:
-        sys.exit("Keine Vergleichs-Untertitel – API-Schlüssel prüfen oder .srt-Dateien manuell nach\n"
-                 f"  {cache.ordner}\\E01.srt, E02.srt ... legen.")
+        sys.exit("No reference subtitles – check the API keys or put .srt files manually into\n"
+                 f"  {cache.ordner}\\E01.srt, E02.srt ...")
 
     uhr.schritt("analysieren")
     ergebnisse = analysieren(cfg, dateien, episoden, referenzen, args.auch_unsichere,
@@ -3904,7 +3903,7 @@ def main():
             if erg2 and sum(e["status"] == "OK" for e in erg2) > sum(e["status"] == "OK" for e in ergebnisse):
                 cfg, ergebnisse = cfg2, erg2
             else:
-                info(f"⚠ Auch mit {hinweis['nach']} nicht besser – bleibe bei {hinweis['von']}.")
+                info(f"⚠ Not better with {hinweis['nach']} either – keeping {hinweis['von']}.")
     uhr.schritt("specials")
     specials = specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse)
     uhr.schritt("discdb")
@@ -3913,8 +3912,8 @@ def main():
         uhr.schritt("srt")
         srt_vorbereiten(cfg, ergebnisse)
     uhr.ende()
-    info("Dauer: " + " · ".join(f"{x['key']} {x['dauer']:.1f} s" for x in uhr.als_liste() if x["key"] != "analysieren")
-         + f" · gesamt {time.time() - uhr.schritte[0]['start']:.0f} s")
+    info("Duration: " + " · ".join(f"{x['key']} {x['dauer']:.1f} s" for x in uhr.als_liste() if x["key"] != "analysieren")
+         + f" · total {time.time() - uhr.schritte[0]['start']:.0f} s")
 
     in_staffelordner = cfg.get("allgemein", "folgen_in_staffelordner", fallback="ja").lower() in ("ja", "yes", "1", "true")
     extras = cfg.get("allgemein", "extras_verschieben", fallback="ja").lower() in ("ja", "yes", "1", "true")
@@ -3942,34 +3941,34 @@ def main():
                 plan.append((d, ziel))
                 continue
             if e["status"] == "??":
-                grund = f"unsicher ({e['score']:.0%}, Abstand {e['abstand']:.0%}) – bleibt liegen"
+                grund = f"uncertain ({e['score']:.0%}, lead {e['abstand']:.0%}) – left as is"
             else:
-                grund = e["hinweis"] or "keine passende Folge gefunden – bleibt liegen"
+                grund = e["hinweis"] or "no matching episode found – left as is"
             info(f"  ?  {name:<40} {grund}")
             continue
         neu = ziel_relativ(ordner, d, ergebnis_aktion(e), serienname, staffel, episoden, in_staffelordner)
-        detail = ("(per Ausschluss – keine Vergleichs-Untertitel, bitte kurz prüfen)" if e["status"] == "AU"
-                  else f"({e['score']:.0%}, Abstand {e['abstand']:.0%})")
+        detail = ("(by elimination – no reference subtitles, please check briefly)" if e["status"] == "AU"
+                  else f"({e['score']:.0%}, lead {e['abstand']:.0%})")
         info(f"  {e['status']} {name:<40} -> {neu}   {detail}")
         plan.append((d, neu))
     zugeordnet = {f for e in ergebnisse if e["ep"] for f in (e["doppel"] or [e["ep"]])}
     ohne = [f"E{x:02d}" for x in sorted(episoden) if x not in zugeordnet]
     if ohne:
-        info(f"\n  Folgen ohne Datei: {', '.join(ohne)}")
+        info(f"\n  Episodes without a file: {', '.join(ohne)}")
     info("=" * 100)
 
     if not args.ausfuehren:
-        info("\nNur Vorschau. Zum Umbenennen denselben Befehl mit --ausfuehren starten.")
+        info("\nPreview only. To rename, run the same command with --ausfuehren.")
         return
     if not plan:
-        info("Nichts umzubenennen.")
+        info("Nothing to rename.")
         return
     try:
         umbenennen_ausfuehren(ordner, plan, untertitel=untertitel, srt_endung=srt_endung(cfg))
     except RuntimeError as e:
-        sys.exit(f"Abbruch: {e}")
-    info(f"\nFertig. Protokoll: {ordner / LOG_NAME}\n"
-         f"Rückgängig:  python series_renamer.py \"{ordner}\" --rueckgaengig")
+        sys.exit(f"Aborted: {e}")
+    info(f"\nDone. Log: {ordner / LOG_NAME}\n"
+         f"Undo:  python series_renamer.py \"{ordner}\" --rueckgaengig")
 
 
 if __name__ == "__main__":
@@ -3977,14 +3976,14 @@ if __name__ == "__main__":
         main()
     except SystemExit as e:
         if e.code not in (None, 0):
-            log(f"Beendet: {e.code}")
+            log(f"Exited: {e.code}")
         raise
     except KeyboardInterrupt:
-        log("Abgebrochen")
-        sys.exit("\nAbgebrochen.")
+        log("Cancelled")
+        sys.exit("\nCancelled.")
     except requests.HTTPError as e:
         log(traceback.format_exc())
-        sys.exit(f"Webfehler: {e}")
+        sys.exit(f"Web error: {e}")
     except Exception:
         log(traceback.format_exc())
         raise

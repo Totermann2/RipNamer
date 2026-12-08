@@ -540,7 +540,7 @@ const TEXTE = {
       + (h.nur_einblendungen ? ` – sie enthält nur Einblendungen (Ort, Uhrzeit …), im Schnitt ${h.von_min} pro Minute.` : ".")
       + (h.art === "sprache_gewechselt" ? ` Die Spur „${n(h.nach)}“ hat viel mehr Untertitel (${h.nach_min} pro Minute), darum wurde <b>${n(h.nach)}</b> verglichen (Spur und Vergleichs-Untertitel). Gespeicherte .srt heißen dann „Folge.${h.nach}.srt“.`
         : h.art === "nicht_besser" ? ` Ein zweiter Versuch mit ${n(h.nach)} war nicht besser – das Ergebnis mit ${n(h.von)} bleibt.`
-        : ` <b style="color:var(--schlecht)">Es ging auch keine andere Sprache</b> (${h.grund}).`),
+        : ` <b style="color:var(--schlecht)">Es ging auch keine andere Sprache</b> (${h.paket_fehlt ? `${n(h.paket_fehlt)} hätte viel mehr Untertitel, aber das Tesseract-Sprachpaket fehlt und ließ sich nicht herunterladen` : "keine andere Sprache hat deutlich mehr Untertitel"}).`),
     dbBericht: b => ({
       fehler: `💿 TheDiscDB war nicht erreichbar (${b.fehler}).`,
       serie_fehlt: "💿 Diese Serie ist (noch) nicht in TheDiscDB.",
@@ -765,7 +765,7 @@ const TEXTE = {
       + (h.nur_einblendungen ? ` – it only contains captions (place, time …), ${h.von_min} per minute on average.` : ".")
       + (h.art === "sprache_gewechselt" ? ` The ${n(h.nach)} track has far more subtitles (${h.nach_min} per minute), so <b>${n(h.nach)}</b> was compared (track and reference subtitles). Saved .srt files are named “Episode.${h.nach}.srt”.`
         : h.art === "nicht_besser" ? ` A second try with ${n(h.nach)} was not better – the ${n(h.von)} result is kept.`
-        : ` <b style="color:var(--schlecht)">No other language was possible either</b> (${h.grund}).`),
+        : ` <b style="color:var(--schlecht)">No other language was possible either</b> (${h.paket_fehlt ? `${n(h.paket_fehlt)} would have far more subtitles, but the Tesseract language pack is missing and could not be downloaded` : "no other language has clearly more subtitles"}).`),
     dbBericht: b => ({
       fehler: `💿 TheDiscDB could not be reached (${b.fehler}).`,
       serie_fehlt: "💿 This series is not in TheDiscDB (yet).",

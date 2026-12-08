@@ -322,7 +322,7 @@ def _scan(tmdb_id, staffel, ordner, sprache="de"):
     with Z.lock:
         Z.scan["uhr"] = uhr
     try:
-        su.protokoll_starten(f"Oberfläche: TMDB {tmdb_id}, Staffel {staffel}, {ordner}")
+        su.protokoll_starten(f"UI: scan TMDB {tmdb_id}, season {staffel}, {ordner}")
         uhr.schritt("tmdb")
         Z.laden()
         if not Z.serie or Z.serie["id"] != tmdb_id:
@@ -388,7 +388,7 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
             if erg2 and gut(erg2) > gut(ergebnisse):
                 cfg, referenzen, ut_cache, ergebnisse = cfg2, ref2, cache2, erg2
             else:
-                su.info(f"⚠ Auch mit {sprache_hinweis['nach']} nicht besser – bleibe bei {sprache_hinweis['von']}.")
+                su.info(f"⚠ Not better with {sprache_hinweis['nach']} either – keeping {sprache_hinweis['von']}.")
                 sprache_hinweis = {**sprache_hinweis, "art": "nicht_besser"}
     phase("specials")
     bericht = {"sprach_warnung": sprache_hinweis}
@@ -511,7 +511,7 @@ def umbenennen(zuordnung, in_staffelordner=True):
     titel = {k: v["titel"] for k, v in Z.episoden.items()}
     plan = _plan_bauen(Z.ordner, zuordnung, Z.serie["name"], Z.staffel, titel, Z.specials, in_staffelordner,
                        extras_info()["extras_muster"], _datei_im_ordner)
-    su.protokoll_starten(f"Oberfläche: umbenennen in {Z.ordner}")
+    su.protokoll_starten(f"UI: rename in {Z.ordner}")
     erledigt = su.umbenennen_ausfuehren(Z.ordner, plan, untertitel=_srt_quellen(Z.ordner, Z.ergebnisse, zuordnung),
                                         srt_endung=su.srt_endung(Z.cfg))
     _namen_umstellen(dict(erledigt))
@@ -696,7 +696,7 @@ def _ws_lauf(sprache="de"):
             kopf = f"[{nr}/{gesamt}] {x['serie']} – {L('Staffel', 'Season')} {x['staffel']}: "
             t0 = time.time()
             try:
-                su.protokoll_starten(f"Warteschlange: TMDB {x['tmdb_id']}, Staffel {x['staffel']}, {x['ordner']}")
+                su.protokoll_starten(f"Queue: TMDB {x['tmdb_id']}, season {x['staffel']}, {x['ordner']}")
                 tmdb = Z.tmdb_noetig()
                 serienname = tmdb.serie(x["tmdb_id"])
                 titel = tmdb.staffel(x["tmdb_id"], x["staffel"])
@@ -845,7 +845,7 @@ def _pruefung(tmdb_id, ordner, staffeln, sprache="de"):
 
     su.info = info_mit_anzeige
     try:
-        su.protokoll_starten(f"Oberfläche: Prüfen TMDB {tmdb_id}, {ordner}, Staffeln {staffeln}")
+        su.protokoll_starten(f"UI: check TMDB {tmdb_id}, {ordner}, seasons {staffeln}")
         Z.laden()
         tmdb = Z.tmdb_noetig()
         d = tmdb._get(f"/tv/{tmdb_id}")
@@ -934,7 +934,7 @@ def pruef_korrigieren(dateien):
             eintraege.append(e)
     if not plan:
         raise RuntimeError(L("Nichts ausgewählt.", "Nothing selected."))
-    su.protokoll_starten(f"Oberfläche: Prüfen – korrigieren in {P.ordner}")
+    su.protokoll_starten(f"UI: check – correct in {P.ordner}")
     erledigt = su.umbenennen_ausfuehren(P.ordner, plan)
     neu = dict(erledigt)
     for e in eintraege:
@@ -986,7 +986,7 @@ def pruef_ausfuehren(korrigieren, aussortieren):
             art[rel] = (e, "korr")
     if not plan:
         raise RuntimeError(L("Nichts angehakt.", "Nothing ticked."))
-    su.protokoll_starten(f"Oberfläche: Prüfen – Fertig in {P.ordner}")
+    su.protokoll_starten(f"UI: check – done in {P.ordner}")
     neu = dict(su.umbenennen_ausfuehren(P.ordner, plan))
     su.ignore_anlegen(P.ordner)
     n_korr = n_weg = 0
@@ -1018,7 +1018,7 @@ def pruef_aussortiert_loeschen(dateien):
         raise RuntimeError(L("Kein Ordner gewählt.", "No folder selected."))
     if P.status.get("laeuft") or Z.scan.get("laeuft"):
         raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
-    su.protokoll_starten(f"Oberfläche: Prüfen – aussortierte Dateien löschen in {P.ordner}")
+    su.protokoll_starten(f"UI: check – delete sorted-out files in {P.ordner}")
     n, b = su.aussortierte_loeschen(P.ordner, dateien or [])
     weg = set(dateien or [])
     for e in _pruef_eintraege():
@@ -1038,7 +1038,7 @@ def pruef_aussortieren(dateien):
                  and not e.get("aussortiert") and not e.get("korrigiert")]
     if not eintraege:
         raise RuntimeError(L("Nichts ausgewählt.", "Nothing selected."))
-    su.protokoll_starten(f"Oberfläche: Prüfen – aussortieren in {P.ordner}")
+    su.protokoll_starten(f"UI: check – sort out in {P.ordner}")
     neu = dict(su.aussortieren(P.ordner, [e["datei"] for e in eintraege]))
     for e in eintraege:
         alt = su.relativ(P.ordner, e["datei"])
@@ -1544,12 +1544,12 @@ class Handler(BaseHTTPRequestHandler):
                 if P.status.get("laeuft") or Z.scan.get("laeuft"):
                     raise RuntimeError(L("Bitte warten, bis Scan bzw. Prüfung fertig ist.",
                                          "Please wait until the scan or check has finished."))
-                su.protokoll_starten("Oberfläche: Serienordner umbenennen")
+                su.protokoll_starten("UI: rename series folders")
                 erledigt, fehler = su.serienordner_umbenennen([(x["pfad"], x["neu"]) for x in daten.get("liste", [])],
                                                               bibliothek_wurzeln())
                 self._antwort({"ok": True, "anzahl": len(erledigt), "fehler": [{"pfad": a, "grund": b} for a, b in fehler]})
             elif self.path == "/api/serienordner_rueckgaengig":
-                su.protokoll_starten("Oberfläche: Serienordner – Rückgängig")
+                su.protokoll_starten("UI: series folders – undo")
                 self._antwort({"ok": True, "anzahl": su.serienordner_rueckgaengig()})
             elif self.path == "/api/bibliothek_wurzel":
                 self._antwort({"wurzeln": bibliothek_wurzel(daten["pfad"], bool(daten.get("entfernen")))})
@@ -1610,12 +1610,12 @@ def fenster_oeffnen(url):
                         subprocess.Popen([exe, schalter, url])
                         return
                     except OSError as e:
-                        su.log(f"Browser {exe} ließ sich nicht starten: {e}")
+                        su.log(f"Browser {exe} could not be started: {e}")
     webbrowser.open_new(url)
 
 
 def main():
-    su.protokoll_starten("Oberfläche gestartet")
+    su.protokoll_starten("UI started")
     su.alte_daten_uebernehmen()
     ZAEHLER.__init__()  # Zähler ggf. aus den übernommenen Daten neu laden
     Z.laden()
@@ -1624,8 +1624,8 @@ def main():
     ws_laden()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}/"
-    print(f"Oberfläche läuft: {url}")
-    print("Dieses Fenster offen lassen. Zum Beenden: Fenster schließen oder in der Oberfläche 'Beenden'.")
+    print(f"RipNamer is running: {url}")
+    print("Keep this window open. To quit: close this window or click 'Quit' in the app.")
     threading.Thread(target=os_kontingent_abfragen, daemon=True).start()
     if "--ohne-browser" not in sys.argv:
         threading.Timer(0.8, lambda: fenster_oeffnen(url)).start()
