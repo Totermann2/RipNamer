@@ -6,6 +6,9 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 
 ## 1.12 – noch nicht veröffentlicht
 
+### Neu
+- **Fortschrittsbalken beim Umbenennen**: Umbenennen, Rückgängig und „Fertig“ beim Prüfen zeigen ein Fortschrittsfenster, damit man sieht, dass etwas passiert. Ein zweiter Klick startet keinen zweiten Durchgang mehr.
+
 ### Geändert
 - **Schneller bei gleicher Genauigkeit**:
   - Der Zwischenspeicher der erkannten Untertitel übersteht jetzt Umbenennen und Verschieben: Er richtet sich nach dem Dateiinhalt (Größe, Datum, erste 64 KB) statt nach dem Pfad. Eine Serie direkt nach dem Umbenennen zu prüfen, liest also nicht mehr alles neu. Vorhandene Einträge werden automatisch übernommen.
