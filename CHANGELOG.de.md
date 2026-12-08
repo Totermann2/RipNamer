@@ -13,6 +13,8 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 - **Zweiter Versuch in anderer Sprache, wenn kaum etwas erkannt wird**: Manche Discs haben in deiner Sprache nur eine Spur mit Einblendungen (Ort, Uhrzeit – z. B. die englische Spur auf der deutschen *Chernobyl*-Blu-ray). Wird weniger als die Hälfte der Folgen erkannt und hat eine andere Sprache viel mehr Untertitel (mindestens 3×), versucht RipNamer es noch einmal mit dieser Sprache (zuerst Deutsch, dann Englisch) – Disc-Spur und Vergleichs-Untertitel – und nimmt das bessere Ergebnis. Eine deutliche Warnung steht im Protokoll und über den Ergebnissen (Reiter *Umbenennen*, *Warteschlange* und *Prüfen*). Gespeicherte .srt bekommen dann diese Sprache (`.de.srt`). Fehlt das Tesseract-Sprachpaket, lädt RipNamer es einmalig in den eigenen Ordner (`data/tessdata`).
 - **Eigenes Browserfenster**: Beim Start öffnet sich RipNamer jetzt in einem neuen Fenster von Chrome, Edge oder Firefox statt nur in einem neuen Tab.
 - **Protokoll auf Englisch**: Alle Meldungen im Protokoll und im schwarzen Fenster sind jetzt auf Englisch, damit das Protokoll überall verständlich ist (die Oberfläche bleibt Deutsch/Englisch).
+- **Blu-ray-Untertitel viel schneller lesen**: PGS-Untertitel werden jetzt direkt über den Index der Datei (Cues) gelesen, also nur die Untertitel selbst statt Minuten an Video. Über das Netzwerk dauert das Sekunden statt etwa einer Minute pro Datei. Dateien ohne brauchbaren Index werden wie bisher gelesen.
+- **Knopf „📄 Text“ pro Datei** (Reiter *Umbenennen* und *Prüfen*): zeigt den erkannten Untertitel von der Disc (links) neben dem heruntergeladenen Vergleichs-Untertitel (rechts); die Folge rechts lässt sich umschalten.
 
 ## 1.10 – 08.12.2026
 

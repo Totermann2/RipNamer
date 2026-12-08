@@ -908,6 +908,270 @@ def srt_bauen(eintraege):
 #  MKV auslesen
 # --------------------------------------------------------------------------- #
 
+# --------------------------------------------------------------------------- #
+#  Schnell: PGS-Untertitel direkt über den Index (Cues) der MKV lesen
+# --------------------------------------------------------------------------- #
+# Untertitel stecken zwischen Bild und Ton. ffmpeg/mkvextract müssen dafür die ganze Datei (bzw. die ersten
+# Minuten) lesen – bei Blu-rays über das Netzwerk mehrere GB. MKVToolNix legt aber für jeden Untertitel einen
+# Index-Eintrag (Cue) mit der genauen Position an. Damit werden nur die Untertitel selbst gelesen (ein paar MB).
+# Klappt das nicht (kein Index, unbekanntes Format), wird wie bisher ffmpeg/mkvextract benutzt.
+
+def _ebml_vint(f, ist_id=False):
+    erstes = f.read(1)
+    if not erstes:
+        raise EOFError
+    b = erstes[0]
+    laenge = 1
+    maske = 0x80
+    while laenge <= 8 and not (b & maske):
+        maske >>= 1
+        laenge += 1
+    if laenge > 8:
+        raise ValueError("ungültige EBML-Zahl")
+    rest = f.read(laenge - 1)
+    if ist_id:
+        return int.from_bytes(erstes + rest, "big")
+    wert = b & (maske - 1)
+    for x in rest:
+        wert = (wert << 8) | x
+    if wert == (1 << (7 * laenge)) - 1:
+        return -1   # unbekannte Größe
+    return wert
+
+
+def _ebml_kinder(f, ende):
+    """Liefert (id, daten_start, groesse) aller Elemente bis 'ende'."""
+    while f.tell() < ende:
+        try:
+            eid = _ebml_vint(f, True)
+            groesse = _ebml_vint(f)
+        except EOFError:
+            return
+        start = f.tell()
+        yield eid, start, groesse
+        if groesse < 0:
+            return
+        f.seek(start + groesse)
+
+
+def _ebml_uint(f, groesse):
+    return int.from_bytes(f.read(groesse), "big") if groesse else 0
+
+
+CUES_MAX_MB = 64   # so groß darf der Index höchstens sein
+
+
+def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
+    """Liest die PGS-Spur 'spur_nummer' (Matroska-Tracknummer) über den Index und gibt sie als .sup-Bytes
+    zurück – oder None, wenn das nicht geht (dann normaler Weg)."""
+    import zlib
+    with open(datei, "rb") as f:
+        dateiende = f.seek(0, 2)
+        f.seek(0)
+        segment_start = None
+        for eid, start, groesse in _ebml_kinder(f, dateiende):
+            if eid == 0x18538067:   # Segment
+                segment_start = start
+                segment_ende = start + groesse if groesse >= 0 else dateiende
+                break
+        if segment_start is None:
+            return None
+        # SeekHead am Anfang: wo liegen Info, Tracks und Cues?
+        orte = {}
+        f.seek(segment_start)
+        for eid, start, groesse in _ebml_kinder(f, segment_ende):
+            if eid == 0x114D9B74:   # SeekHead
+                for sid, sstart, sgroesse in _ebml_kinder(f, start + groesse):
+                    if sid != 0x4DBB:
+                        continue
+                    ziel_id = ziel_pos = None
+                    for kid, kstart, kgroesse in _ebml_kinder(f, sstart + sgroesse):
+                        if kid == 0x53AB:
+                            ziel_id = int.from_bytes(f.read(kgroesse), "big")
+                        elif kid == 0x53AC:
+                            ziel_pos = _ebml_uint(f, kgroesse)
+                    if ziel_id is not None and ziel_pos is not None:
+                        orte.setdefault(ziel_id, segment_start + ziel_pos)
+            elif eid in (0x1549A966, 0x1654AE6B, 0x1C53BB6B):
+                orte[eid] = ("hier", start, groesse)   # Element liegt direkt hier
+            elif eid == 0x1F43B675:
+                break   # erster Cluster erreicht – SeekHead/Info/Tracks liegen davor
+
+        def element(eid):
+            o = orte.get(eid)
+            if o is None:
+                return None
+            if isinstance(o, tuple):
+                return o[1], o[2]
+            f.seek(o)
+            kid = _ebml_vint(f, True)
+            groesse = _ebml_vint(f)
+            return (f.tell(), groesse) if kid == eid and groesse >= 0 else None
+
+        # Zeitskala
+        skala = 1_000_000
+        info_el = element(0x1549A966)
+        if info_el:
+            for kid, kstart, kgroesse in _ebml_kinder(f, info_el[0] + info_el[1]):
+                if kid == 0x2AD7B1:
+                    skala = _ebml_uint(f, kgroesse)
+        # Spur: Kompression
+        tracks = element(0x1654AE6B)
+        if not tracks:
+            return None
+        f.seek(tracks[0])
+        komp = None   # None = keine, ("zlib",) oder ("kopf", bytes)
+        gefunden = False
+        for eid, start, groesse in list(_ebml_kinder(f, tracks[0] + tracks[1])):
+            if eid != 0xAE:
+                continue
+            nummer, codec, k = None, None, None
+            f.seek(start)
+            for kid, kstart, kgroesse in _ebml_kinder(f, start + groesse):
+                if kid == 0xD7:
+                    nummer = _ebml_uint(f, kgroesse)
+                elif kid == 0x86:
+                    codec = f.read(kgroesse).decode("ascii", "ignore")
+                elif kid == 0x6D80:   # ContentEncodings
+                    for cid, cstart, cgroesse in _ebml_kinder(f, kstart + kgroesse):
+                        if cid != 0x6240:
+                            continue
+                        for eid2, s2, g2 in _ebml_kinder(f, cstart + cgroesse):
+                            if eid2 == 0x5034:   # ContentCompression
+                                algo, einst = 0, b""
+                                for eid3, s3, g3 in _ebml_kinder(f, s2 + g2):
+                                    if eid3 == 0x4254:
+                                        algo = _ebml_uint(f, g3)
+                                    elif eid3 == 0x4255:
+                                        einst = f.read(g3)
+                                if algo == 0:
+                                    k = ("zlib",)
+                                elif algo == 3:
+                                    k = ("kopf", einst)
+                                else:
+                                    k = ("unbekannt",)
+                            elif eid2 == 0x5035:   # ContentEncryption
+                                k = ("unbekannt",)
+            if nummer == spur_nummer:
+                if codec != "S_HDMV/PGS" or (k and k[0] == "unbekannt"):
+                    return None
+                komp, gefunden = k, True
+                break
+        if not gefunden:
+            return None
+        # Index lesen
+        cues = element(0x1C53BB6B)
+        if not cues or cues[1] > CUES_MAX_MB * 1024 * 1024:
+            return None
+        f.seek(cues[0])
+        roh = io.BytesIO(f.read(cues[1]))
+        positionen = []
+        for eid, start, groesse in _ebml_kinder(roh, cues[1]):
+            if eid != 0xBB:
+                continue
+            zeit, punkte = 0, []
+            for kid, kstart, kgroesse in _ebml_kinder(roh, start + groesse):
+                if kid == 0xB3:
+                    zeit = _ebml_uint(roh, kgroesse)
+                elif kid == 0xB7:
+                    spur = cluster = relativ = None
+                    for pid, pstart, pgroesse in _ebml_kinder(roh, kstart + kgroesse):
+                        if pid == 0xF7:
+                            spur = _ebml_uint(roh, pgroesse)
+                        elif pid == 0xF1:
+                            cluster = _ebml_uint(roh, pgroesse)
+                        elif pid == 0xF0:
+                            relativ = _ebml_uint(roh, pgroesse)
+                    if spur == spur_nummer:
+                        punkte.append((cluster, relativ))
+            for cluster, relativ in punkte:
+                if cluster is None or relativ is None:
+                    return None   # alter Index ohne genaue Position
+                positionen.append((zeit, cluster, relativ))
+        if not positionen:
+            return None
+        positionen.sort()
+        aus = bytearray()
+        cluster_daten = {}
+        for zeit, cluster, relativ in positionen:
+            ms = zeit * skala / 1e6
+            if bis_sekunden is not None and ms > bis_sekunden * 1000:
+                break
+            if cluster not in cluster_daten:   # Datenanfang des Clusters
+                f.seek(segment_start + cluster)
+                if _ebml_vint(f, True) != 0x1F43B675:
+                    return None
+                _ebml_vint(f)
+                cluster_daten[cluster] = f.tell()
+            f.seek(cluster_daten[cluster] + relativ)
+            eid = _ebml_vint(f, True)
+            groesse = _ebml_vint(f)
+            if eid == 0xA0:   # BlockGroup -> Block darin suchen
+                ende = f.tell() + groesse
+                block = None
+                for kid, kstart, kgroesse in _ebml_kinder(f, ende):
+                    if kid == 0xA1:
+                        f.seek(kstart)
+                        block = f.read(kgroesse)
+                        break
+                if block is None:
+                    continue
+            elif eid == 0xA3:
+                block = f.read(groesse)
+            else:
+                return None
+            bio = io.BytesIO(block)
+            if _ebml_vint(bio) != spur_nummer:
+                return None
+            bio.read(2)
+            flags = bio.read(1)[0]
+            if flags & 0x06:   # Lacing kommt bei Untertiteln nicht vor
+                return None
+            daten = bio.read()
+            if komp:
+                daten = zlib.decompress(daten) if komp[0] == "zlib" else komp[1] + daten
+            pts = int(round(ms * 90))
+            p = 0
+            while p + 3 <= len(daten):
+                groesse_seg = struct.unpack(">H", daten[p + 1:p + 3])[0]
+                aus += b"PG" + struct.pack(">II", pts & 0xFFFFFFFF, 0) + daten[p:p + 3 + groesse_seg]
+                p += 3 + groesse_seg
+        return bytes(aus)
+
+
+def ocr_cache_pfade(datei, sprache, schnell_minuten):
+    """Zwischenspeicher für eine Datei: ganzer Text, Anfang (Schnell-Modus), fertige .srt."""
+    st = Path(datei).stat()
+    # voller Pfad: gleichnamige Dateien in CD1 und CD2 (title_t00.mkv) dürfen sich nicht vermischen
+    basis = f"{Path(datei).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4"
+    ocr = CACHE_ORDNER / "ocr"
+    # Englisch ohne Zusatz (alte Zwischenspeicher bleiben gültig), andere Sprachen mit Sprachkürzel
+    sp = "" if sprache == "en" else f"|{sprache}"
+    return (ocr / (hashlib.sha1((basis + "|voll" + sp).encode()).hexdigest() + ".txt"),
+            ocr / (hashlib.sha1((basis + f"|teil{schnell_minuten}" + sp).encode()).hexdigest() + ".txt"),
+            ocr / (hashlib.sha1((basis + f"|srt|{sprache}").encode()).hexdigest() + ".srt"))
+
+
+def texte_vergleichen(cfg, datei, tmdb_id, staffel, ep, sprache=None):
+    """Für die Anzeige „Text zeigen“: erkannter Untertitel der Datei (aus dem Zwischenspeicher) und der
+    heruntergeladene Vergleichs-Untertitel der Folge ep. Liest nichts neu."""
+    sprache = sprache or cfg.get("allgemein", "sprache", fallback="en")
+    minuten = cfg.getfloat("allgemein", "schnell_minuten", fallback=3)
+    voll, teil, _ = ocr_cache_pfade(datei, sprache, minuten)
+    eigen, umfang = None, None
+    if voll.exists():
+        eigen, umfang = voll.read_text(encoding="utf-8"), "ganz"
+    elif teil.exists():
+        eigen, umfang = teil.read_text(encoding="utf-8"), minuten
+    cache = UntertitelCache(tmdb_id, staffel, sprache)
+    folgen = sorted(int(p.stem[1:]) for p in cache.ordner.glob("E*.srt") if p.stem[1:].isdigit())
+    referenz = None
+    if ep is not None and cache.hat(int(ep)):
+        referenz = srt_zu_text(cache.pfad(int(ep)).read_text(encoding="utf-8", errors="ignore"))
+    return {"eigen": eigen, "umfang": umfang, "referenz": referenz, "ep": ep, "folgen": folgen,
+            "sprache": sprache}
+
+
 class MkvLeser:
     def __init__(self, cfg):
         ordner = cfg.get("allgemein", "mkvtoolnix_ordner", fallback="")
@@ -981,6 +1245,19 @@ class MkvLeser:
         ziel = Path(tmp) / (("teil" if minuten else "spur") + endung)
         quelle, spur_id = datei, spur["id"]
         t0 = time.time()
+        if codec == "S_HDMV/PGS" and spur["properties"].get("number"):
+            # schneller Weg: nur die Untertitel über den Index lesen statt Minuten/GB an Video
+            try:
+                sup = pgs_ueber_cues(datei, spur["properties"]["number"], minuten * 60 if minuten else None)
+            except Exception as e:
+                log(f"  index read failed ({e}) – using ffmpeg/mkvextract")
+                sup = None
+            if sup:
+                ziel.write_bytes(sup)
+                log(f"  read via index: {len(sup)} B in {time.time() - t0:.1f} s"
+                    + (f" (first {minuten:g} min)" if minuten else ""))
+                return ziel, codec
+            log("  no usable index – using ffmpeg/mkvextract")
         if minuten:
             # Position der Spur unter den Untertitelspuren (für ffmpeg "-map 0:s:N")
             subs = [t["id"] for t in meta.get("tracks", []) if t.get("type") == "subtitles"]
@@ -1108,16 +1385,7 @@ class MkvLeser:
         return text, f"ganze Datei, {quelle}"
 
     def _cache_pfade(self, datei):
-        """Zwischenspeicher für eine Datei: ganzer Text, Anfang (Schnell-Modus), fertige .srt."""
-        st = datei.stat()
-        # voller Pfad: gleichnamige Dateien in CD1 und CD2 (title_t00.mkv) dürfen sich nicht vermischen
-        basis = f"{Path(datei).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4"
-        ocr = CACHE_ORDNER / "ocr"
-        # Englisch ohne Zusatz (alte Zwischenspeicher bleiben gültig), andere Sprachen mit Sprachkürzel
-        sp = "" if self.sprache == "en" else f"|{self.sprache}"
-        return (ocr / (hashlib.sha1((basis + "|voll" + sp).encode()).hexdigest() + ".txt"),
-                ocr / (hashlib.sha1((basis + f"|teil{self.schnell_minuten}" + sp).encode()).hexdigest() + ".txt"),
-                ocr / (hashlib.sha1((basis + f"|srt|{self.sprache}").encode()).hexdigest() + ".srt"))
+        return ocr_cache_pfade(datei, self.sprache, self.schnell_minuten)
 
     def _ganz_lesen(self, datei, spur, cache_voll, cache_srt):
         """Ganze Untertitelspur lesen; schreibt den Text und (wenn eingeschaltet) die .srt in den Zwischenspeicher."""
@@ -2942,6 +3210,7 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
             info(f"  reading {relativ(ordner, d)} ...")
             log(f"--- {relativ(ordner, d)}  (name: {', '.join(f'E{f:02d}' for f in folgen)})")
             t0 = time.time()
+            e["sprache"] = leser.sprache
             try:
                 meta = leser.untersuchen(d)
                 e["dauer"] = leser.dauer_minuten(meta)

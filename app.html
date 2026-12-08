@@ -109,6 +109,10 @@
   .extras-info { margin: 4px 0 14px; padding: 8px 12px; border-left: 3px solid #c297ff; background: var(--panel2);
                  border-radius: 6px; font-size: 13px; line-height: 1.5; }
   .ref-info { border-left-color: #f0883e; }
+  .textvergleich { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 6px 0 10px; }
+  .textvergleich h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--leise); display: flex; gap: 8px; align-items: center; }
+  .textvergleich pre { margin: 0; max-height: 340px; overflow: auto; white-space: pre-wrap; font-size: 12px; line-height: 1.45;
+                       background: var(--panel2); padding: 8px 10px; border-radius: 6px; }
   .ws-zeile td { vertical-align: middle; }
   .ws-status { font-size: 12px; }
   .cache-zeile { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0;
@@ -534,6 +538,10 @@ const TEXTE = {
     dbAnders: e => `💿 Disc: ${e}`, dbAndersTitel: (d, n) => `Laut TheDiscDB ist dieser Titel auf ${d} „${n}“ – bitte prüfen (z. B. abspielen)`,
     dbHinweis: e => `💿 Vorschlag ${e}`, dbHinweisTitel: (d, n) => `Laut TheDiscDB ist dieser Titel auf ${d} „${n}“`,
     dbInfo: (art, d) => `TheDiscDB: ${art || "nicht beschriftet"} (${d})`,
+    textKnopf: "📄 Text", textTitel: "Erkannten Untertitel und heruntergeladenen Vergleich nebeneinander zeigen",
+    textEigen: u => `Eigener Untertitel (von der Disc${u === "ganz" ? ", ganze Datei" : u ? `, erste ${u} min` : ""})`,
+    textReferenz: "Heruntergeladen:", textKeinEigen: "Noch nicht gelesen (kein Zwischenspeicher) – bitte einmal scannen/prüfen.",
+    textKeineRef: "Für diese Folge gibt es keinen heruntergeladenen Untertitel.",
     srtMarke: "📝 .srt", srtTitel: "Die erkannten Untertitel werden beim Umbenennen als .srt neben die Folge gelegt",
     sprachNamen: { en: "Englisch", de: "Deutsch", fr: "Französisch", es: "Spanisch", it: "Italienisch", nl: "Niederländisch" },
     spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Mit der Untertitel-Spur „${n(h.von)}“ wurde kaum eine Folge erkannt</b>`
@@ -759,6 +767,10 @@ const TEXTE = {
     dbAnders: e => `💿 Disc: ${e}`, dbAndersTitel: (d, n) => `According to TheDiscDB this title on ${d} is “${n}” – please check (e.g. play it)`,
     dbHinweis: e => `💿 suggestion ${e}`, dbHinweisTitel: (d, n) => `According to TheDiscDB this title on ${d} is “${n}”`,
     dbInfo: (art, d) => `TheDiscDB: ${art || "not labelled"} (${d})`,
+    textKnopf: "📄 Text", textTitel: "Show the recognised subtitle and the downloaded reference side by side",
+    textEigen: u => `Own subtitle (from the disc${u === "ganz" ? ", whole file" : u ? `, first ${u} min` : ""})`,
+    textReferenz: "Downloaded:", textKeinEigen: "Not read yet (nothing cached) – please scan/check once.",
+    textKeineRef: "There is no downloaded subtitle for this episode.",
     srtMarke: "📝 .srt", srtTitel: "The recognised subtitles are saved as .srt next to the episode when renaming",
     sprachNamen: { en: "English", de: "German", fr: "French", es: "Spanish", it: "Italian", nl: "Dutch" },
     spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Hardly any episode was recognised with the ${n(h.von)} subtitle track</b>`
@@ -1286,8 +1298,38 @@ function zeileHtml(e, i) {
     <td class="genau-zelle"></td><td class="status-zelle"></td><td class="neu"></td>
     <td><div class="aktionen">
       <button class="klein" title="${t("abspielenTitel")}" onclick="abspielen(${i})">${t("abspielen")}</button>
+      <button class="klein" title="${t("textTitel")}" onclick="textUmschalten('scan', ${i}, this)">${t("textKnopf")}</button>
       <span class="imdb-zelle"></span></div></td>
   </tr>`;
+}
+function textUmschalten(art, i, knopf) {
+  const zeile = knopf.closest("tr"), naechste = zeile.nextElementSibling;
+  if (naechste && naechste.classList.contains("text-zeile")) { naechste.remove(); return; }
+  let datei, ep;
+  if (art === "scan") {
+    const e = S.ergebnisse[i], w = S.wahl[e.datei];
+    datei = e.datei; ep = typeof w === "number" ? w : e.ep != null ? e.ep : (e.top[0] || [])[0];
+  } else {
+    const e = pZeilen()[i];
+    datei = e.datei; ep = (e.name_folgen || [])[0] != null ? e.name_folgen[0] : e.ist;
+  }
+  const tz = document.createElement("tr");
+  tz.className = "text-zeile";
+  tz.innerHTML = `<td colspan="${zeile.children.length}"><div class="textvergleich leise">…</div></td>`;
+  zeile.after(tz);
+  textLaden(tz, art, datei, ep);
+}
+async function textLaden(tz, art, datei, ep) {
+  const box = tz.querySelector(".textvergleich");
+  try {
+    const d = await api("/api/text_vergleich", { art, datei, ep });
+    const folgen = d.folgen.length ? d.folgen : (ep != null ? [ep] : []);
+    const auswahl = `<select class="klein">${folgen.map(f => `<option value="${f}" ${f === d.ep ? "selected" : ""}>${ep2(f)}${S.folgen && S.folgen[f] && art === "scan" ? " · " + esc(S.folgen[f].titel) : ""}</option>`).join("")}</select>`;
+    box.classList.remove("leise");
+    box.innerHTML = `<div><h4>${t("textEigen", d.umfang)}</h4><pre>${esc(d.eigen || t("textKeinEigen"))}</pre></div>
+      <div><h4>${t("textReferenz")} ${auswahl}</h4><pre>${esc(d.referenz || t("textKeineRef"))}</pre></div>`;
+    box.querySelector("select").onchange = ev => textLaden(tz, art, datei, parseInt(ev.target.value));
+  } catch (x) { box.textContent = x.message; }
 }
 function wahlGeaendert(i, wert) {
   S.wahl[S.ergebnisse[i].datei] = !wert ? null : /^\d+$/.test(wert) ? parseInt(wert) : wert;
@@ -1827,7 +1869,8 @@ function pZeichnen() {
           ${e.dauer ? " · " + Math.round(e.dauer) + " min" : ""} ${esc(quelleText(e.quelle))}${e.zeit >= 0.05 ? ` · ⏱ ${sekText(e.zeit)}` : ""}</span>${pNotizen(e)}</td>
         <td>${epListe(e.name_folgen)}<div class="notiz">${esc((e.name_titel || []).filter(Boolean).join(" / "))}</div></td>
         <td>${pInhaltHtml(e)}</td><td>${pBadge(e)}</td><td>${korr}</td>
-        <td><div class="aktionen">${e.geloescht ? "" : `<button class="klein" title="${t("abspielenTitel")}" onclick="pAbspielen(${i})">${t("abspielen")}</button>`}
+        <td><div class="aktionen">${e.geloescht ? "" : `<button class="klein" title="${t("abspielenTitel")}" onclick="pAbspielen(${i})">${t("abspielen")}</button>
+          <button class="klein" title="${t("textTitel")}" onclick="textUmschalten('pruefen', ${i}, this)">${t("textKnopf")}</button>`}
           ${e.aussortiert ? "" : e.ausnahme ? `<button class="klein" onclick="pAusnahme(${i}, false)">${t("pAufheben")}</button>`
             : !passt(e) ? `<button class="klein" title="${t("pPasstSoTitel")}" onclick="pAusnahme(${i}, true)">${t("pPasstSo")}</button>` : ""}</div></td></tr>`;
     }).join("") + `</tbody></table>`;

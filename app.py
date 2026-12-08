@@ -390,6 +390,8 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
             else:
                 su.info(f"⚠ Not better with {sprache_hinweis['nach']} either – keeping {sprache_hinweis['von']}.")
                 sprache_hinweis = {**sprache_hinweis, "art": "nicht_besser"}
+    for e in ergebnisse:   # für „Text zeigen“: in welcher Sprache gelesen wurde
+        e["sprache"] = cfg.get("allgemein", "sprache", fallback="en")
     phase("specials")
     bericht = {"sprach_warnung": sprache_hinweis}
     specials = su.specials_abgleichen(
@@ -438,7 +440,7 @@ def ergebnisse_json():
             "status": e["status"], "score": round(e["score"], 4), "abstand": round(e["abstand"], 4),
             "quelle": e["quelle"], "hinweis": e["hinweis"], "dauer": round(e["dauer"], 1), "zeit": e.get("zeit", 0),
             "top": [[ep, round(v, 4)] for ep, v in e["top"]],
-            "discdb": e.get("discdb"), "srt": bool(e.get("srt")),
+            "discdb": e.get("discdb"), "srt": bool(e.get("srt")), "sprache": e.get("sprache"),
         })
     return aus
 
@@ -904,7 +906,7 @@ def pruef_bericht_json():
                 "doppel_vorschlag": e.get("doppel_vorschlag"), "namens_vorschlag": e.get("namens_vorschlag", False),
                 "zaehlung": e.get("zaehlung"), "ausnahme": e.get("ausnahme", False),
                 "status_vorher": e.get("status_vorher"), "aussortiert": e.get("aussortiert", False),
-                "geloescht": e.get("geloescht", False),
+                "geloescht": e.get("geloescht", False), "sprache": e.get("sprache"),
             })
         staffeln.append({"staffel": st["staffel"], "folgen": st["folgen"], "referenzen": st["referenzen"],
                          "extra_referenzen": st.get("extra_referenzen", []),
@@ -1106,6 +1108,23 @@ def ordner_oeffnen(pfad):
         os.startfile(str(p))
     else:
         subprocess.Popen(["xdg-open", str(p)])
+
+
+def text_vergleich(art, name, ep):
+    """„Text zeigen“: erkannter Untertitel der Datei und der heruntergeladene der Folge ep."""
+    if art == "pruefen":
+        if not P.ordner or not P.bericht:
+            raise RuntimeError(L("Keine Prüfung geladen.", "No check loaded."))
+        p = P.ordner / name
+        e = next((e for st in P.bericht["staffeln"] for e in st["dateien"] if e["datei"] == p), None)
+        if not e:
+            raise RuntimeError(L("Datei nicht gefunden: ", "File not found: ") + name)
+        return su.texte_vergleichen(Z.cfg, p, P.serie["id"], e["staffel"], ep, e.get("sprache"))
+    p = _datei_im_ordner(name)
+    e = next((e for e in Z.ergebnisse if Path(e["datei"]) == p), None)
+    if not Z.serie or Z.staffel is None:
+        raise RuntimeError(L("Keine Serie gewählt.", "No series selected."))
+    return su.texte_vergleichen(Z.cfg, p, Z.serie["id"], Z.staffel, ep, (e or {}).get("sprache"))
 
 
 def pruef_abspielen(name):
@@ -1576,6 +1595,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/pruef_ausnahme":
                 pruef_ausnahme(daten["datei"], bool(daten.get("an", True)))
                 self._antwort({"ok": True, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/text_vergleich":
+                self._antwort(text_vergleich(daten.get("art"), daten["datei"], daten.get("ep")))
             elif self.path == "/api/pruef_abspielen":
                 pruef_abspielen(daten["datei"])
                 self._antwort({"ok": True})

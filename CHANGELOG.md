@@ -13,6 +13,8 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `s
 - **Second try in another language when hardly anything is recognised**: some discs have a subtitle track in your language that only shows on-screen captions (place, time – e.g. the English track on the German *Chernobyl* Blu-ray). If fewer than half of the episodes are recognised and another language has far more subtitles (at least 3×), RipNamer tries again with that language (German preferred, then English) – disc track and reference subtitles – and keeps the better result. A clear warning appears in the log and above the results (*Rename*, *Queue* and *Check* tabs). Saved .srt files then get that language (`.de.srt`). If the Tesseract language pack is missing, RipNamer downloads it once into its own folder (`data/tessdata`).
 - **Opens in its own browser window**: on start, RipNamer now opens in a new window of Chrome, Edge or Firefox instead of a new tab.
 - **Log in English**: all messages in the log and in the console window are now in English, so the log is understandable everywhere (the interface stays German/English).
+- **Much faster reading of Blu-ray subtitles**: PGS subtitles are now read directly via the file's index (cues), i.e. only the subtitles themselves instead of minutes of video. Over the network this takes seconds instead of about a minute per file. Files without a usable index are read as before.
+- **"📄 Text" button per file** (*Rename* and *Check* tabs): shows the recognised subtitle from the disc (left) next to the downloaded reference subtitle (right); the episode on the right can be switched.
 
 ## 1.10 – 2026-12-08
 
