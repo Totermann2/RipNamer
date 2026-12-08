@@ -149,6 +149,10 @@
   #s-einstellungen .seitenkopf { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; margin: -10px 0 4px;
                                  border-bottom: 1px solid var(--rand); }
   .testergebnis:empty { display: none; }
+  .dreher { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--rand); border-top-color: var(--akzent2);
+            border-radius: 50%; animation: drehen .8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+  @keyframes drehen { to { transform: rotate(360deg); } }
+  .laden { color: var(--akzent2); font-size: 13px; white-space: nowrap; }
   #so-karte { scroll-margin-top: 12px; margin-top: 16px; }
   .e-fuss { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-bottom: 50px; }
   .feld { margin-bottom: 12px; }
@@ -381,6 +385,7 @@
   <div class="seitenkopf">
     <div><h2 data-i18n="reiterBibliothek">Bibliothek</h2><div class="leise" data-i18n="bIntro"></div></div>
     <div class="zeile">
+      <span id="b-laden" class="laden versteckt"><span class="dreher"></span><span data-i18n="bLiest">Lese Ordner …</span></span>
       <button onclick="bibDialog()" data-i18n="bWurzelPlus">+ Stammordner</button>
       <button onclick="bibLaden()" data-i18n="bNeuEinlesen">↻ Neu einlesen</button>
     </div>
@@ -1945,15 +1950,24 @@ async function soRueckgaengig() {
   try { const r = await api("/api/serienordner_rueckgaengig", {}); toast(t("soZurueck", r.anzahl)); BIB.daten = null; await bibLaden(); soLaden(); }
   catch (e) { toast(e.message, true); }
 }
+let bibLaeuft = 0;
+function bibLadeAnzeige(an) {   // drehendes Symbol, solange die Ordner (oft übers Netzwerk) gelesen werden
+  bibLaeuft = Math.max(0, bibLaeuft + (an ? 1 : -1));
+  $("b-laden").classList.toggle("versteckt", !bibLaeuft);
+}
 async function bibLaden() {
-  if (!BIB.daten) $("b-serien").innerHTML = `<span class="leise">${t("bLiest")}</span>`;
+  if (!BIB.daten) $("b-serien").innerHTML = `<span class="laden"><span class="dreher"></span>${t("bLiest")}</span>`;
+  bibLadeAnzeige(true);
   try { BIB.daten = await api("/api/bibliothek"); } catch (e) { toast(e.message, true); return; }
+  finally { bibLadeAnzeige(false); }
   bibZeichnen();
   soLaden();   // Vorschlag für die Serienordner gleich mit anzeigen
 }
 async function bibWurzel(pfad, entfernen) {
+  bibLadeAnzeige(true);
   try { await api("/api/bibliothek_wurzel", { pfad, entfernen }); $("b-wurzel").value = ""; bibLaden(); }
   catch (e) { toast(e.message, true); }
+  finally { bibLadeAnzeige(false); }
 }
 function bibWurzelTippen() { const p = $("b-wurzel").value.trim(); if (p) bibWurzel(p, false); else bibDialog(); }
 async function bibDialog() {
