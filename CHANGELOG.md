@@ -16,6 +16,9 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `s
 - **Much faster reading of Blu-ray subtitles**: PGS subtitles are now read directly via the file's index (cues), i.e. only the subtitles themselves instead of minutes of video. Over the network this takes seconds instead of about a minute per file. Files without a usable index are read as before.
 - **"📄 Text" button per file** (*Rename* and *Check* tabs): shows the recognised subtitle from the disc (left) next to the downloaded reference subtitle (right); the episode on the right can be switched.
 
+### Fixed
+- *Check*/library: file names written out like `Game Of Thrones Season 1 E01.mkv` or `Staffel 2 Folge 3.mkv` are now recognised (previously only `S01E01` and `1x01`).
+
 ## 1.10 – 2026-12-08
 
 ### New

@@ -356,6 +356,9 @@ def folgen_aus_dateiname(name):
     """Wie episode_aus_dateiname, erkennt aber auch Doppelfolgen (S01E01E02, S01E01-E02, S01E01-02).
     Gibt (staffel, [folgen], text_nach_der_nummer) zurück oder None."""
     m = re.search(r"[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})", name)
+    if not m:   # ausgeschrieben: „Game Of Thrones Season 1 E01“, „Staffel 2 Folge 3“
+        m = re.search(r"(?:season|staffel)[ ._-]*(\d{1,2})[ ._-]*(?:e|ep|episode|folge)[ ._-]*(\d{1,3})(?!\d)",
+                      name, re.I)
     if not m:
         m = re.search(r"\b(\d{1,2})x(\d{2})\b", name)
         return (int(m.group(1)), [int(m.group(2))], name[m.end():]) if m else None
