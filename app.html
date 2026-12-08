@@ -954,7 +954,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ep2 = n => "E" + String(n).padStart(2, "0");
 const st2 = n => "S" + String(n).padStart(2, "0");
-const sauber = s => s.replace(/[<>:"/\\|?*]/g, "").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+const sauber = s => s.replace(/(\d):(?=\d)/g, "$1-").replace(/[<>:"/\\|?*]/g, "").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
 const ja = w => ["ja", "yes", "1", "true"].includes(String(w).toLowerCase());
 const zwei = n => String(n).padStart(2, "0");
 function sekText(sek) {          // 3,4 s  ·  1:23 min

@@ -333,6 +333,7 @@ def ist_ja(wert):
 
 
 def dateiname_sauber(text):
+    text = re.sub(r"(?<=\d):(?=\d)", "-", text)   # Uhrzeiten: „1:23:45“ -> „1-23-45“ (Doppelpunkt ist verboten)
     text = re.sub(r'[<>:"/\\|?*]', "", text)
     text = re.sub(r"\s+", " ", text).strip().rstrip(".")
     return text
