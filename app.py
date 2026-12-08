@@ -981,7 +981,8 @@ def pruef_bericht_json():
                 "zaehlung": e.get("zaehlung"), "ausnahme": e.get("ausnahme", False),
                 "status_vorher": e.get("status_vorher"), "aussortiert": e.get("aussortiert", False),
                 "geloescht": e.get("geloescht", False), "sprache": e.get("sprache"),
-                "srt": bool(e.get("srt_neben")),
+                "srt": bool(e.get("srt_neben")), "teil": e.get("teil"), "teil_folge": e.get("teil_folge"),
+                "teil_titel": titel.get(e.get("teil_folge")) if e.get("teil") else None,
             })
         staffeln.append({"staffel": st["staffel"], "folgen": st["folgen"], "referenzen": st["referenzen"],
                          "extra_referenzen": st.get("extra_referenzen", []),

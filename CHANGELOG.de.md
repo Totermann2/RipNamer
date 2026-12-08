@@ -12,6 +12,8 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 ### Behoben
 - **Doppelfolgen in den Vergleichs-Untertiteln**: Manche Quellen liefern einen Untertitel über zwei zusammen ausgestrahlte Folgen (z. B. The Big Bang Theory S12E23 + E24). Dann passten beide Dateien zu E23, und E24 galt als falsch. So ein Untertitel (so lang wie beide Folgen zusammen laut TMDB) wird jetzt an der Pause zwischen den Teilen geteilt.
 
+- **Eine lange TMDB-Folge auf zwei Disc-Titeln**: TMDB zählt ein Doppel-Finale manchmal als eine Folge (z. B. The Big Bang Theory S12E23), auf der Disc sind es zwei Titel. Prüfen meldete den zweiten Teil als falsche Folge und bot an, ihn als Duplikat zu löschen. Jetzt werden beide Teile erkannt (zusammen so lang wie die Folge, beide passen dazu), nach Inhalt sortiert und `… - S12E23 - Titel - part1/part2` benannt – Jellyfin zeigt die Folge einmal und spielt die Teile nacheinander.
+
 ### Geändert
 - **Schneller bei gleicher Genauigkeit**:
   - Der Zwischenspeicher der erkannten Untertitel übersteht jetzt Umbenennen und Verschieben: Er richtet sich nach dem Dateiinhalt (Größe, Datum, erste 64 KB) statt nach dem Pfad. Eine Serie direkt nach dem Umbenennen zu prüfen, liest also nicht mehr alles neu. Vorhandene Einträge werden automatisch übernommen.

@@ -12,6 +12,8 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
 ### Fixed
 - **Double episodes in the reference subtitles**: some sources deliver one subtitle covering two episodes that aired together (e.g. The Big Bang Theory S12E23 + E24). Both files then matched E23 and E24 was reported as wrong. Such a subtitle (as long as both episodes together according to TMDB) is now split at the pause between the two parts.
 
+- **One long TMDB episode split over two disc titles**: TMDB sometimes counts a double finale as one episode (e.g. The Big Bang Theory S12E23), while the disc has two titles. Check reported the second part as a wrong episode and offered to delete it as a duplicate. Now both parts are recognised (together as long as the episode, both matching it), ordered by content and named `… - S12E23 - Title - part1/part2` – Jellyfin shows the episode once and plays the parts in a row.
+
 ### Changed
 - **Faster, same accuracy**:
   - The cache of recognised subtitles now survives renaming and moving: it is keyed by the file content (size, date, first 64 KB) instead of the path. Checking a series right after renaming it no longer reads everything again. Existing cache entries are taken over automatically.

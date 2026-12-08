@@ -522,6 +522,7 @@ const TEXTE = {
     cacheFrageSubs: "Alle heruntergeladenen Vergleichs-Untertitel löschen?\n\nSie werden beim nächsten Scan neu geladen – das kostet Downloads bei OpenSubtitles & Co.",
     cacheFrageOcr: "Alle erkannten Texte löschen?\n\nBeim nächsten Scan wird jede Datei neu gelesen – das dauert länger.",
     cacheGeleert: n => `${n} Dateien gelöscht.`,
+    pTeil: (i, n, f, tt) => `Teil ${i} von ${n}: TMDB zählt ${f}${tt ? " „" + tt + "“" : ""} als eine lange Folge, auf der Disc sind es ${n} Titel – Name bekommt „part${i}“ (Jellyfin zeigt die Folge einmal und spielt die Teile nacheinander)`,
     pDoppelVorschlag: l => `Doppelfolge – neuer Name ${l} zählt beide Folgen`,
     exInfo: (b, sp) => {
       const teile = [`<b>${b.mit_ut} mit ${sp}n Untertiteln</b>${b.zu_kurz ? ` (${b.zu_kurz} davon unter 1,5 min)` : ""}`];
@@ -756,6 +757,7 @@ const TEXTE = {
     cacheFrageSubs: "Delete all downloaded reference subtitles?\n\nThey will be downloaded again on the next scan – this uses downloads at OpenSubtitles & co.",
     cacheFrageOcr: "Delete all recognised text?\n\nThe next scan reads every file again – this takes longer.",
     cacheGeleert: n => `${n} files deleted.`,
+    pTeil: (i, n, f, tt) => `part ${i} of ${n}: TMDB counts ${f}${tt ? " “" + tt + "”" : ""} as one long episode, the disc has ${n} titles – name gets “part${i}” (Jellyfin shows the episode once and plays the parts in a row)`,
     pDoppelVorschlag: l => `double episode – new name ${l} counts both episodes`,
     exInfo: (b, sp) => {
       const teile = [`<b>${b.mit_ut} with ${sp} subtitles</b>${b.zu_kurz ? ` (${b.zu_kurz} of them under 1.5 min)` : ""}`];
@@ -1830,6 +1832,7 @@ function pNotizen(e) {
   if (e.vertauscht_mit) n.push(t("pVertauscht", esc(e.vertauscht_mit.split("/").pop())));
   if (e.inhalt_schon_da) n.push(t("pSchonDa", esc(e.inhalt_schon_da.split("/").pop())));
   if (e.doppelt_mit && e.doppelt_mit.length) n.push(t("pDoppeltMit", esc(e.doppelt_mit.map(d => d.split("/").pop()).join(", "))));
+  if (e.teil) n.push(t("pTeil", e.teil[0], e.teil[1], ep2(e.teil_folge), esc(e.teil_titel || "")));
   if (e.doppel_vorschlag) n.push(t("pDoppelVorschlag", epListe(e.doppel_vorschlag)));
   else if (e.namens_vorschlag && $("p-namen").checked) n.push(t("pNamensVorschlag"));
   else if (e.laenge) n.push(t(e.laenge === "lang" ? "pLang" : "pKurz"));

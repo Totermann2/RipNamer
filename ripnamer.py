@@ -1581,6 +1581,7 @@ class Tmdb:
         d = self._get(f"/tv/{tmdb_id}/season/{staffel}")
         self.laufzeit = laufzeit_aus_tmdb(d.get("episodes", []))
         self.ausstrahlung = {e["episode_number"]: e.get("air_date") for e in d.get("episodes", [])}
+        self.laufzeiten = {e["episode_number"]: e["runtime"] for e in d.get("episodes", []) if e.get("runtime")}
         return {e["episode_number"]: e.get("name") or f"Episode {e['episode_number']}"
                 for e in d.get("episodes", [])}
 
@@ -3434,6 +3435,8 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
             erledigt += len(gruppen[s])
             continue
         laufzeit = getattr(tmdb, "laufzeit", None)
+        laufzeiten = getattr(tmdb, "laufzeiten", {}) or {}
+        st["laufzeiten"] = laufzeiten
         ausstrahlung = getattr(tmdb, "ausstrahlung", {}) or {}
         st.update(folgen=len(episoden), titel=episoden)
         # Folgennummern aus den Dateinamen, die TMDB nicht kennt (z. B. Scrubs S08E19: TMDB führt „My Finale“
@@ -3542,6 +3545,11 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
                                                                 (folgen[0], folgen[0] + 1)] or [0]))
             if e["status"] == "falsch":
                 e["abstand"] = best_wert - zweit_wert
+            # deutlich kürzer als die Folge laut TMDB? Dann evtl. ein Teil einer langen Folge (TMDB zählt z. B. ein
+            # Doppel-Finale als eine Folge, die Disc hat zwei Titel). Lage im Vergleichs-Untertitel merken.
+            r = laufzeiten.get(best)
+            if r and e["dauer"] and e["dauer"] < 0.7 * r and best in referenzen and best_wert >= min_score:
+                e["teil_lage"] = teil_lage(text, referenzen[best])
             info(f"      {e['datei'].name}: {e['status']}: name E{folgen[0]:02d} ({name_wert:.0%}), "
                  f"content most likely E{best:02d} ({best_wert:.0%})")
 
@@ -3591,6 +3599,45 @@ def _pruef_eintrag(datei, staffel, folgen, status=None, hinweis=""):
             "doppel_vorschlag": None, "namens_vorschlag": False}
 
 
+def teil_lage(text, referenz):
+    """> 0: der Text gehört eher zur ersten Hälfte der Referenz, < 0: eher zur zweiten."""
+    mitte = len(referenz) // 2
+    leer = referenz.find(" ", mitte)
+    mitte = leer if leer > 0 else mitte
+    b = bigramme(text)
+    if not b:
+        return 0.0
+    return (len(b & bigramme(referenz[:mitte])) - len(b & bigramme(referenz[mitte:]))) / len(b)
+
+
+def teile_erkennen(st):
+    """Eine lange TMDB-Folge, auf der Disc in zwei (oder drei) Titeln (z. B. The Big Bang Theory S12E23:
+    Finale, bei TMDB eine Folge, auf der DVD „The Change Constant“ + „The Stockholm Syndrome“).
+    Alle Teile passen inhaltlich zur selben Folge und sind zusammen so lang wie sie. Setzt e["teil"] = [i, n]
+    und e["teil_folge"]; die Reihenfolge folgt dem Inhalt (erste/zweite Hälfte des Vergleichs-Untertitels)."""
+    laufzeiten = st.get("laufzeiten") or {}
+    nach_inhalt = {}
+    for e in st["dateien"]:
+        if e.get("teil_lage") is None or not e["ist"]:
+            continue
+        if e["status"] == "ok" and e["name_folgen"] == [e["ist"]] or e["status"] in ("falsch", "unsicher"):
+            nach_inhalt.setdefault(e["ist"], []).append(e)
+    st["teile"] = {}
+    for n, gruppe in nach_inhalt.items():
+        r = laufzeiten.get(n)
+        if len(gruppe) not in (2, 3) or not r:
+            continue
+        summe = sum(e["dauer"] for e in gruppe)
+        if not 0.75 * r <= summe <= 1.4 * r:
+            continue
+        gruppe.sort(key=lambda e: -e["teil_lage"])
+        for i, e in enumerate(gruppe, 1):
+            e.update(status="ok", teil=[i, len(gruppe)], teil_folge=n, vorschlag=None, inhalt_schon_da=None)
+        st["teile"][n] = [e["datei"].name for e in gruppe]
+        info(f"  E{n:02d} is one long episode at TMDB ({r} min) – found as {len(gruppe)} parts: "
+             + ", ".join(e["datei"].name for e in gruppe))
+
+
 def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen=None):
     """Vergleicht die Dateien einer Staffel untereinander: doppelte Namen, vertauschte Folgen,
     fehlende Folgen und Korrektur-Vorschläge (neuer Name im selben Ordner)."""
@@ -3600,9 +3647,12 @@ def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, au
     for e in dateien:
         if e["status"] not in ("ok", None) and ausnahme_gilt(ausnahmen or {}, rel(e), e["datei"]):
             e.update(ausnahme=True, status_vorher=e["status"], status="ok", vorschlag=None)
+    teile_erkennen(st)
     # gleiche Folgennummer in mehreren Dateinamen
     nach_name = {}
     for e in dateien:
+        if e.get("teil"):
+            continue   # Teile einer langen Folge heißen absichtlich gleich (… - part1, … - part2)
         for f in e["name_folgen"]:
             nach_name.setdefault(f, []).append(e)
     for f, gruppe in nach_name.items():
@@ -3642,7 +3692,8 @@ def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, au
     # fehlende Folgen (nur schon ausgestrahlte)
     vorhanden = set()
     for e in dateien:
-        vorhanden |= {e["ist"]} if e["status"] == "falsch" else set(e["name_folgen"])
+        vorhanden |= ({e["teil_folge"]} if e.get("teil") else {e["ist"]} if e["status"] == "falsch"
+                      else set(e["name_folgen"]))
     st["fehlend"] = [f for f in sorted(episoden) if f not in vorhanden
                      and (not ausstrahlung.get(f) or ausstrahlung[f] <= heute)]
     # Doppelfolge in einer Datei? (z. B. Finale als 42-min-Titel auf der DVD, TMDB zählt zwei Folgen)
@@ -4142,7 +4193,7 @@ def serie_im_namen(serienname):
     return serienname
 
 
-def neuer_name(serienname, staffel, ep, titel, endung=".mkv"):
+def neuer_name(serienname, staffel, ep, titel, endung=".mkv", teil=None):
     """ep: Folgennummer oder Liste (Doppelfolge [23, 24] -> "S07E23-E24", so erkennt Jellyfin beide Folgen).
     titel: Titel oder Liste der Titel (bei Doppelfolgen mit " & " verbunden).
     Folgentitel und Jahr je nach Einstellung (NAMEN)."""
@@ -4150,7 +4201,9 @@ def neuer_name(serienname, staffel, ep, titel, endung=".mkv"):
     titel_liste = list(titel) if isinstance(titel, (list, tuple)) else [titel]
     nummer = f"S{staffel:02d}E{folgen[0]:02d}" + (f"-E{folgen[-1]:02d}" if len(folgen) > 1 else "")
     tt = doppel_titel(titel_liste) if NAMEN["titel"] else ""
-    return dateiname_sauber(f"{serie_im_namen(serienname)} - {nummer}" + (f" - {tt}" if tt else "")) + endung
+    # Teil einer langen Folge: „… - part1“ – Jellyfin zeigt die Folge einmal und spielt die Teile nacheinander
+    return dateiname_sauber(f"{serie_im_namen(serienname)} - {nummer}" + (f" - {tt}" if tt else "")
+                            + (f" - part{teil}" if teil else "")) + endung
 
 
 def namens_vorschlaege(ordner, serienname, st):
@@ -4162,6 +4215,13 @@ def namens_vorschlaege(ordner, serienname, st):
             continue
         if e.get("namens_vorschlag"):
             e.update(vorschlag=None, namens_vorschlag=False)
+        if e.get("teil"):   # Teil einer langen Folge: Name mit „part1/part2“ (immer vorschlagen, nicht nur Schema)
+            n = e["teil_folge"]
+            if n in episoden:
+                ziel = e["datei"].with_name(neuer_name(serienname, s, n, episoden[n], e["datei"].suffix,
+                                                       teil=e["teil"][0]))
+                e["vorschlag"] = None if ziel.name.lower() == e["datei"].name.lower() else relativ(ordner, ziel)
+            continue
         if e["vorschlag"]:   # Korrektur oder Doppelfolge: nur den Namen neu bilden
             folgen = e.get("doppel_vorschlag") or ([e["ist"]] if e["status"] == "falsch" else e["name_folgen"])
             if folgen and all(f in episoden for f in folgen):
