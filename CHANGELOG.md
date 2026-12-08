@@ -7,11 +7,11 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
 ## 1.12 – unreleased
 
 ### Added
+- **📝 Create .srt button**: the scan no longer reads every recognised episode completely just to save a .srt. A .srt is only taken over automatically when the scan read the whole file anyway. For all episodes there is a new button **📝 Create .srt** (Rename and Check): it reads the whole track once, saves `Name.en.srt` next to the episode and skips episodes that already have one. Renaming takes the .srt along.
 - **Progress bar while renaming**: renaming, undo and “Done” in Check show a progress window, so you can see that something is happening. Clicking twice no longer starts a second run.
 
 ### Fixed
 - **Double episodes in the reference subtitles**: some sources deliver one subtitle covering two episodes that aired together (e.g. The Big Bang Theory S12E23 + E24). Both files then matched E23 and E24 was reported as wrong. Such a subtitle (as long as both episodes together according to TMDB) is now split at the pause between the two parts.
-
 - **One long TMDB episode split over two disc titles**: TMDB sometimes counts a double finale as one episode (e.g. The Big Bang Theory S12E23), while the disc has two titles. Check reported the second part as a wrong episode and offered to delete it as a duplicate. Now both parts are recognised (together as long as the episode, both matching it), ordered by content and named `… - S12E23 - Title - part1/part2` – Jellyfin shows the episode once and plays the parts in a row.
 
 ### Changed
@@ -20,7 +20,6 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
   - Quick mode continues reading after the first 3 minutes instead of starting from the beginning again (Blu-ray subtitles).
   - `mkvmerge` is asked only once per file and run.
   - Renaming over the network starts much sooner: each folder is listed once instead of asking the NAS about every single file.
-  - The scan no longer reads every recognised episode completely just to save a .srt. A .srt is only taken over automatically when the scan read the whole file anyway. For all episodes there is a new button **📝 Create .srt** (Rename and Check): it reads the whole track once, saves `Name.en.srt` next to the episode and skips episodes that already have one. Renaming takes the .srt along.
 - **Start file renamed**: `start.bat` is now `RipNamer.bat`, the program core `series_renamer.py` is now `ripnamer.py` (command line: `python ripnamer.py …`). The old project name no longer appears anywhere. When updating an existing folder you can delete the old `start.bat` and `series_renamer.py`.
 
 ## 1.11 – unreleased

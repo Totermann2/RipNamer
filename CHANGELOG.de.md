@@ -7,11 +7,11 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 ## 1.12 – noch nicht veröffentlicht
 
 ### Neu
+- **Knopf 📝 .srt erstellen**: Der Scan liest nicht mehr jede erkannte Folge komplett, nur um eine .srt zu speichern. Eine .srt wird nur noch automatisch übernommen, wenn der Scan die Datei ohnehin ganz gelesen hat. Für alle Folgen gibt es den neuen Knopf **📝 .srt erstellen** (Umbenennen und Prüfen): Er liest die Spur einmal ganz, legt `Name.en.srt` neben die Folge und überspringt Folgen, die schon eine haben. Beim Umbenennen wandert die .srt mit.
 - **Fortschrittsbalken beim Umbenennen**: Umbenennen, Rückgängig und „Fertig“ beim Prüfen zeigen ein Fortschrittsfenster, damit man sieht, dass etwas passiert. Ein zweiter Klick startet keinen zweiten Durchgang mehr.
 
 ### Behoben
 - **Doppelfolgen in den Vergleichs-Untertiteln**: Manche Quellen liefern einen Untertitel über zwei zusammen ausgestrahlte Folgen (z. B. The Big Bang Theory S12E23 + E24). Dann passten beide Dateien zu E23, und E24 galt als falsch. So ein Untertitel (so lang wie beide Folgen zusammen laut TMDB) wird jetzt an der Pause zwischen den Teilen geteilt.
-
 - **Eine lange TMDB-Folge auf zwei Disc-Titeln**: TMDB zählt ein Doppel-Finale manchmal als eine Folge (z. B. The Big Bang Theory S12E23), auf der Disc sind es zwei Titel. Prüfen meldete den zweiten Teil als falsche Folge und bot an, ihn als Duplikat zu löschen. Jetzt werden beide Teile erkannt (zusammen so lang wie die Folge, beide passen dazu), nach Inhalt sortiert und `… - S12E23 - Titel - part1/part2` benannt – Jellyfin zeigt die Folge einmal und spielt die Teile nacheinander.
 
 ### Geändert
@@ -20,7 +20,6 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
   - Der Schnell-Modus liest nach den ersten 3 Minuten weiter, statt wieder von vorn anzufangen (Blu-ray-Untertitel).
   - `mkvmerge` wird pro Datei und Durchgang nur einmal gefragt.
   - Umbenennen übers Netz legt viel schneller los: Jeder Ordner wird einmal gelesen, statt das NAS zu jeder einzelnen Datei zu fragen.
-  - Der Scan liest nicht mehr jede erkannte Folge komplett, nur um eine .srt zu speichern. Eine .srt wird nur noch automatisch übernommen, wenn der Scan die Datei ohnehin ganz gelesen hat. Für alle Folgen gibt es den neuen Knopf **📝 .srt erstellen** (Umbenennen und Prüfen): Er liest die Spur einmal ganz, legt `Name.en.srt` neben die Folge und überspringt Folgen, die schon eine haben. Beim Umbenennen wandert die .srt mit.
 - **Startdatei umbenannt**: `start.bat` heißt jetzt `RipNamer.bat`, der Programmkern `series_renamer.py` heißt jetzt `ripnamer.py` (Kommandozeile: `python ripnamer.py …`). Der alte Projektname taucht nirgends mehr auf. Beim Aktualisieren eines bestehenden Ordners kannst du die alte `start.bat` und `series_renamer.py` löschen.
 
 ## 1.11 – noch nicht veröffentlicht
