@@ -149,7 +149,6 @@
   #s-einstellungen .seitenkopf { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; margin: -10px 0 4px;
                                  border-bottom: 1px solid var(--rand); }
   .testergebnis:empty { display: none; }
-  .aktiv-knopf { border-color: var(--akzent2); color: var(--akzent2); }
   #so-karte { scroll-margin-top: 12px; margin-top: 16px; }
   .e-fuss { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-bottom: 50px; }
   .feld { margin-bottom: 12px; }
@@ -382,7 +381,6 @@
   <div class="seitenkopf">
     <div><h2 data-i18n="reiterBibliothek">Bibliothek</h2><div class="leise" data-i18n="bIntro"></div></div>
     <div class="zeile">
-      <button id="so-knopf" onclick="soOeffnen()" data-i18n="soKnopf" data-i18n-title="soKnopfTitel">📁 Serienordner benennen</button>
       <button onclick="bibDialog()" data-i18n="bWurzelPlus">+ Stammordner</button>
       <button onclick="bibLaden()" data-i18n="bNeuEinlesen">↻ Neu einlesen</button>
     </div>
@@ -399,9 +397,9 @@
     <div id="b-serien" class="leise"></div>
   </section>
 
-  <section class="karte versteckt" id="so-karte">
+  <section class="karte" id="so-karte">
     <div class="kopf"><h3 data-i18n="soTitel">Serienordner benennen</h3>
-      <button class="klein" onclick="soSchliessen()">✕</button></div>
+    </div>
     <div class="leise" style="margin-bottom:10px" data-i18n="soText"></div>
     <div class="sortierleiste">
       <label class="schalter"><input type="checkbox" id="so-jahr" checked onchange="soLaden()"> <span data-i18n="soJahr"></span></label>
@@ -1906,12 +1904,7 @@ const datumKurz = d => { if (!d) return ""; const [j, m, t2] = d.slice(0, 10).sp
 
 // ---- Serienordner benennen ----
 const SO = { liste: [], wahl: {} };
-function soOeffnen() {   // Knopf schaltet um: auf / zu
-  if (!$("so-karte").classList.contains("versteckt")) return soSchliessen();
-  $("so-karte").classList.remove("versteckt"); $("so-knopf").classList.add("aktiv-knopf"); soLaden();
-  $("so-karte").scrollIntoView({ behavior: "smooth", block: "start" });
-}
-function soSchliessen() { $("so-karte").classList.add("versteckt"); $("so-knopf").classList.remove("aktiv-knopf"); }
+
 async function soLaden() {
   if (!BIB.daten) await bibLaden();
   const pfade = ((BIB.daten && BIB.daten.serien) || []).filter(s => s.staffeln.some(x => !x.unsortiert)).map(s => s.pfad);
@@ -1956,6 +1949,7 @@ async function bibLaden() {
   if (!BIB.daten) $("b-serien").innerHTML = `<span class="leise">${t("bLiest")}</span>`;
   try { BIB.daten = await api("/api/bibliothek"); } catch (e) { toast(e.message, true); return; }
   bibZeichnen();
+  soLaden();   // Vorschlag für die Serienordner gleich mit anzeigen
 }
 async function bibWurzel(pfad, entfernen) {
   try { await api("/api/bibliothek_wurzel", { pfad, entfernen }); $("b-wurzel").value = ""; bibLaden(); }
@@ -2040,6 +2034,7 @@ async function bibTmdbNachladen() {      // Cover und Folgenzahlen von TMDB nach
       clearTimeout(BIB.zeichnenT); BIB.zeichnenT = setTimeout(bibZeichnen, 250);
     }
   } finally { bibLaedt = false; }
+  soLaden();   // jetzt kennt TMDB alle Serien -> Serienordner-Vorschläge vollständig
 }
 function bibAufklappen(i) { const p = BIB.liste[i].pfad; BIB.offen.has(p) ? BIB.offen.delete(p) : BIB.offen.add(p); bibZeichnen(); }
 function umbenennenFuerOrdner(i, ordner) {
