@@ -61,6 +61,7 @@ else:
 CONFIG_DATEI = SKRIPT_ORDNER / "config.ini"
 DATEN_ORDNER = SKRIPT_ORDNER / "data"           # alles, was das Programm selbst anlegt
 CACHE_ORDNER = DATEN_ORDNER / "cache"           # Untertitel (subs/) und OCR-Ergebnisse (ocr/)
+TESSDATA_ORDNER = DATEN_ORDNER / "tessdata"     # selbst heruntergeladene Tesseract-Sprachpakete
 PROTOKOLL_DATEI = DATEN_ORDNER / "log.txt"     # ausführliches Protokoll des aktuellen/letzten Laufs
 PROTOKOLL_ORDNER = DATEN_ORDNER / "logs"        # ältere Protokolle (zusammen höchstens log_max_mb)
 ALTE_DATEN_ORDNER = [Path.home() / ".serien_umbenennen",  # frühere Versionen speicherten hier …
@@ -838,7 +839,11 @@ def ocr_bilder_einzeln(bilder, tesseract, sprache3, pro_aufruf=12):
             blatt.save(tmp, "PNG")
             tmp_pfad = tmp.name
         try:
-            r = subprocess.run([tesseract, tmp_pfad, "stdout", "-l", sprache3, "--psm", "6", "tsv"],
+            # eigenes Sprachpaket (data/tessdata): dort gibt es den Konfig-Ordner „tsv“ nicht -> per -c einschalten
+            tsv = (["--tessdata-dir", str(TESSDATA_ORDNER), "-l", sprache3, "--psm", "6", "-c", "tessedit_create_tsv=1"]
+                   if (TESSDATA_ORDNER / f"{sprache3}.traineddata").exists()
+                   else ["-l", sprache3, "--psm", "6", "tsv"])
+            r = subprocess.run([tesseract, tmp_pfad, "stdout", *tsv],
                                env=OCR_UMGEBUNG, capture_output=True, text=True, encoding="utf-8", errors="ignore")
             if r.returncode != 0 and not r.stdout:
                 raise RuntimeError(r.stderr.strip()[:300])
@@ -2266,9 +2271,34 @@ def tesseract_sprachen(cfg):
         tess = finde_programm("tesseract", cfg.get("allgemein", "tesseract", fallback=""))
         r = subprocess.run([tess, "--list-langs"], capture_output=True, text=True, encoding="utf-8",
                            errors="ignore", timeout=20)
-        return {z.strip() for z in (r.stdout + r.stderr).splitlines()[1:] if z.strip()}
+        vorhanden = {z.strip() for z in (r.stdout + r.stderr).splitlines()[1:] if z.strip()}
     except BaseException:
         return None
+    return vorhanden | {p.stem for p in TESSDATA_ORDNER.glob("*.traineddata")}
+
+
+def tesseract_sprache_laden(sprache3):
+    """Lädt ein fehlendes Tesseract-Sprachpaket (z. B. „deu“) in den eigenen Programmordner (data/tessdata).
+    Quelle: die offiziellen Sprachdaten von Tesseract auf GitHub. Gibt True zurück, wenn es geklappt hat."""
+    ziel = TESSDATA_ORDNER / f"{sprache3}.traineddata"
+    if ziel.exists():
+        return True
+    url = f"https://raw.githubusercontent.com/tesseract-ocr/tessdata/main/{sprache3}.traineddata"
+    info(f"Tesseract-Sprachpaket „{sprache3}“ fehlt – lade es herunter (einmalig, ca. 15 MB) ...")
+    try:
+        TESSDATA_ORDNER.mkdir(parents=True, exist_ok=True)
+        r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=180)
+        r.raise_for_status()
+        if len(r.content) < 100_000:
+            raise RuntimeError(f"Datei zu klein ({len(r.content)} Bytes)")
+        tmp = ziel.with_suffix(".tmp")
+        tmp.write_bytes(r.content)
+        tmp.replace(ziel)
+        info(f"  gespeichert: {ziel}")
+        return True
+    except Exception as e:
+        info(f"  Download fehlgeschlagen: {e}")
+        return False
 
 
 def sprache_waehlen(cfg, dateien):
@@ -2314,9 +2344,10 @@ def sprache_waehlen(cfg, dateien):
         voll = sum(1 for w in duenn if w.get(kand, 0) >= NUR_EINBLENDUNGEN_PRO_MIN)
         if voll * 10 < len(duenn) * 8:
             continue
-        if installiert is not None and SPRACHE_3.get(kand, kand) not in installiert:
-            grund = (f"{SPRACHE_DE.get(kand, kand)} wäre vollständig, aber Tesseract hat das Sprachpaket "
-                     f"„{SPRACHE_3.get(kand, kand)}“ nicht")
+        if installiert is not None and SPRACHE_3.get(kand, kand) not in installiert \
+                and not tesseract_sprache_laden(SPRACHE_3.get(kand, kand)):
+            grund = (f"{SPRACHE_DE.get(kand, kand)} wäre vollständig, aber das Tesseract-Sprachpaket "
+                     f"„{SPRACHE_3.get(kand, kand)}“ fehlt und konnte nicht geladen werden")
             continue
         nach = kand
         break
