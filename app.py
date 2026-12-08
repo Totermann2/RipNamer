@@ -1508,6 +1508,17 @@ def _python_punkte(punkt, v):
           "pip install -r requirements.txt", L("Internetzugriff und Bildbearbeitung", "Web access and image handling"))
 
 
+def setup_zeigen():
+    """Reiter „Setup“ nur, wenn er gebraucht wird: In der EXE mit mitgelieferten Programmen ist alles da."""
+    if not getattr(sys, "frozen", False):
+        return True
+    cfg = Z.cfg or su.lade_config(beenden=False)
+    a = lambda feld: cfg.get("allgemein", feld, fallback="").strip()
+    return not all([su.finde_programm_optional("mkvmerge", a("mkvtoolnix_ordner")),
+                    su.finde_programm_optional("tesseract", a("tesseract")),
+                    su.finde_programm_optional("ffmpeg", a("ffmpeg"))])
+
+
 def setup_pruefen():
     cfg = su.lade_config(beenden=False)
     a = lambda feld: cfg.get("allgemein", feld, fallback="").strip()
@@ -1628,6 +1639,7 @@ class Handler(BaseHTTPRequestHandler):
                                "letzte_pruef_serie": e.get("letzte_pruef_serie"),
                                "namen": dict(su.NAMEN),
                                "tmdb_fehlt": Z.tmdb is None,
+                               "setup_zeigen": setup_zeigen(),
                                "nicht_entschluesselbar": sorted(su.NICHT_ENTSCHLUESSELBAR)})
             elif url.path == "/api/suche":
                 self._antwort(serie_suchen(q.get("q", "")))

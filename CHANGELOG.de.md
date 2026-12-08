@@ -13,6 +13,7 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 ### Geändert
 - Externe Programme (ffmpeg, Tesseract, mkvextract) lassen kein Konsolenfenster mehr aufblitzen.
 - Ein zweiter Start von RipNamer öffnet einfach ein weiteres Fenster, statt fehlzuschlagen.
+- Der Reiter **Setup** ist im Windows-Paket ausgeblendet, solange alle mitgelieferten Programme gefunden werden (fehlt eins, taucht er wieder auf).
 
 ## 1.12 – noch nicht veröffentlicht
 

@@ -2312,6 +2312,7 @@ async function beenden() {
       document.body.insertBefore(w, document.querySelector("main"));
     }
     $("tmdb-warnung").classList.toggle("versteckt", !st.tmdb_fehlt);
+    $("r-setup").classList.toggle("versteckt", st.setup_zeigen === false);   // EXE: alle Programme mitgeliefert
     if (st.tmdb_fehlt || (st.nicht_entschluesselbar || []).length) seite("einstellungen");
     if (st.letzter_ordner) { $("ordner").value = st.letzter_ordner; ordnerLaden(st.letzter_ordner); }
     if (st.letzter_pruef_ordner) $("p-ordner").value = st.letzter_pruef_ordner;

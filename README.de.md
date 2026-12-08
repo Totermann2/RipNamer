@@ -79,7 +79,7 @@ Eine echte Staffel (24 DVD-Folgen über das Netzwerk) dauert im Schnell-Modus et
 | ffmpeg *(optional)* | Schnell-Modus | `winget install Gyan.FFmpeg` |
 | VLC *(optional)* | Knopf „▶ Abspielen“ | `winget install VideoLAN.VLC` |
 
-Der Reiter **Setup** in der Oberfläche prüft das alles und zeigt Download-Links und Befehle.
+Der Reiter **Setup** in der Oberfläche prüft das alles und zeigt Download-Links und Befehle (im Windows-Paket erscheint er nur, wenn eines der mitgelieferten Programme fehlt).
 
 Entwickelt und getestet unter Windows. Der Programmkern läuft auch unter Linux/macOS (Pfade in den Einstellungen anpassen; die Verschlüsselung gibt es nur unter Windows).
 

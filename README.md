@@ -78,7 +78,7 @@ A real season (24 DVD episodes over the network) takes about 80 seconds in quick
 | ffmpeg *(optional)* | quick mode | `winget install Gyan.FFmpeg` |
 | VLC *(optional)* | "▶ Play" button | `winget install VideoLAN.VLC` |
 
-With the Windows package (1.13+) you only need the table above when running from source. The **Setup** tab of the app checks all of these and shows download links and commands.
+With the Windows package (1.13+) you only need the table above when running from source. The **Setup** tab of the app checks all of these and shows download links and commands (in the Windows package it only appears if one of the bundled programs is missing).
 
 Developed and tested on Windows. The core works on Linux/macOS as well (paths in the settings must be adjusted; encryption is Windows-only).
 

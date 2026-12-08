@@ -13,6 +13,7 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
 ### Changed
 - External programs (ffmpeg, Tesseract, mkvextract) no longer flash a console window.
 - Starting RipNamer a second time just opens another window instead of failing.
+- The **Setup** tab is hidden in the Windows package as long as all bundled programs are found (it appears again if one is missing).
 
 ## 1.12 – unreleased
 
