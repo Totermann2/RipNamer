@@ -228,6 +228,7 @@ def serie_details(tmdb_id):
     d = Z.tmdb_noetig()._get(f"/tv/{tmdb_id}")
     imdb_id, _ = Z.tmdb_noetig().externe_ids(tmdb_id)
     Z.serie = {"id": tmdb_id, "name": d.get("name"), "imdb_id": imdb_id}
+    su.jahr_merken(d.get("name"), d.get("first_air_date"))
     return {
         "id": tmdb_id, "name": d.get("name"), "jahr": (d.get("first_air_date") or "")[:4],
         "bild": BILD + d["poster_path"] if d.get("poster_path") else None,
@@ -362,9 +363,10 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
     dateien = su.mkv_dateien(ordner)
     if not dateien:
         raise RuntimeError(L("Keine MKV-Dateien im Ordner.", "No MKV files in this folder."))
+    su.jahr_holen(Z.tmdb_noetig(), tmdb_id, serienname)
     fortschritt(0, 0, "", L("Lade Vergleichs-Untertitel …", "Loading reference subtitles …"))
     phase("untertitel")
-    referenzen, _ = su.untertitel_besorgen(Z.cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
+    referenzen, ut_cache = su.untertitel_besorgen(Z.cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
     if not referenzen:
         raise RuntimeError(L("Keine Vergleichs-Untertitel gefunden (API-Schlüssel prüfen).",
                              "No reference subtitles found (check your API keys)."))
@@ -377,6 +379,7 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
         fortschritt=lambda i, n, name: fortschritt(i, n, name, L("Vergleiche Extras mit den Specials …",
                                                                  "Comparing extras with the specials …")),
         bericht=bericht)
+    bericht["ref_hinweise"] = getattr(ut_cache, "hinweise", [])
     return ergebnisse, specials, len(referenzen), bericht
 
 
@@ -403,6 +406,7 @@ def ergebnisse_json():
             "hinweis_art": ("playall" if "Alle abspielen" in e["hinweis"] else
                             "kurz" if e["hinweis"].startswith("übersprungen") else
                             "keine_untertitel" if "gar keine Untertitel" in e["hinweis"] else
+                            "kein_treffer" if e["hinweis"].startswith("kein Treffer") else
                             "fehler" if e["hinweis"] else ""),
             "status": e["status"], "score": round(e["score"], 4), "abstand": round(e["abstand"], 4),
             "quelle": e["quelle"], "hinweis": e["hinweis"], "dauer": round(e["dauer"], 1), "zeit": e.get("zeit", 0),
@@ -806,6 +810,7 @@ def _pruefung(tmdb_id, ordner, staffeln, sprache="de"):
         tmdb = Z.tmdb_noetig()
         d = tmdb._get(f"/tv/{tmdb_id}")
         imdb_id, _ = tmdb.externe_ids(tmdb_id)
+        su.jahr_merken(d.get("name"), d.get("first_air_date"))
         P.serie = {"id": tmdb_id, "name": d.get("name"),
                    "imdb": f"https://www.imdb.com/title/{imdb_id}/" if imdb_id else None}
 
@@ -856,7 +861,7 @@ def pruef_bericht_json():
                 "keine_untertitel": e["keine_untertitel"], "doppelt_mit": e["doppelt_mit"],
                 "vertauscht_mit": e["vertauscht_mit"], "inhalt_schon_da": e["inhalt_schon_da"],
                 "vorschlag": e["vorschlag"], "korrigiert": e.get("korrigiert", False),
-                "doppel_vorschlag": e.get("doppel_vorschlag"),
+                "doppel_vorschlag": e.get("doppel_vorschlag"), "namens_vorschlag": e.get("namens_vorschlag", False),
                 "zaehlung": e.get("zaehlung"), "ausnahme": e.get("ausnahme", False),
                 "status_vorher": e.get("status_vorher"), "aussortiert": e.get("aussortiert", False),
                 "geloescht": e.get("geloescht", False),
@@ -896,7 +901,8 @@ def pruef_korrigieren(dateien):
         alt = su.relativ(P.ordner, e["datei"])
         if alt in neu:
             e["vor_korrektur"] = {k: v for k, v in e.items() if k != "vor_korrektur"}
-            e.update(datei=P.ordner / neu[alt], korrigiert=True, name_folgen=e.get("doppel_vorschlag") or [e["ist"]],
+            e.update(datei=P.ordner / neu[alt], korrigiert=True, name_folgen=e.get("doppel_vorschlag") or ([e["ist"]] if e["status"] == "falsch" or not e["name_folgen"] else e["name_folgen"]),
+                     ist=e["ist"] or (e["name_folgen"] or [None])[0], namens_vorschlag=False,
                      status="ok", vorschlag=None, titel_abweichung=False)
     return erledigt
 
@@ -952,7 +958,8 @@ def pruef_ausfuehren(korrigieren, aussortieren):
             e.update(datei=P.ordner / neu[rel], aussortiert=True, vorschlag=None)
             n_weg += 1
         else:
-            e.update(datei=P.ordner / neu[rel], korrigiert=True, name_folgen=e.get("doppel_vorschlag") or [e["ist"]],
+            e.update(datei=P.ordner / neu[rel], korrigiert=True, name_folgen=e.get("doppel_vorschlag") or ([e["ist"]] if e["status"] == "falsch" or not e["name_folgen"] else e["name_folgen"]),
+                     ist=e["ist"] or (e["name_folgen"] or [None])[0], namens_vorschlag=False,
                      status="ok", vorschlag=None, titel_abweichung=False)
             n_korr += 1
     return n_korr, n_weg
@@ -1343,6 +1350,7 @@ class Handler(BaseHTTPRequestHandler):
                                "version": su.VERSION,
                                "letzter_pruef_ordner": e.get("letzter_pruef_ordner"),
                                "letzte_pruef_serie": e.get("letzte_pruef_serie"),
+                               "namen": dict(su.NAMEN),
                                "tmdb_fehlt": Z.tmdb is None,
                                "nicht_entschluesselbar": sorted(su.NICHT_ENTSCHLUESSELBAR)})
             elif url.path == "/api/suche":
@@ -1449,7 +1457,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/umbenennen":
                 t0 = time.time()
                 erledigt = umbenennen(daten["zuordnung"], daten.get("in_staffelordner", True))
-                self._antwort({"ok": True, "anzahl": len(erledigt), "dauer": round(time.time() - t0, 2),
+                n_aus = sum(1 for _, neu in erledigt if neu.startswith(su.AUSSORTIERT_ORDNER + "/"))
+                self._antwort({"ok": True, "anzahl": len(erledigt) - n_aus, "aussortiert": n_aus,
+                               "dauer": round(time.time() - t0, 2),
                                "ergebnisse": ergebnisse_json(), **extras_info()})
             elif self.path == "/api/rueckgaengig":
                 t0 = time.time()
@@ -1461,6 +1471,14 @@ class Handler(BaseHTTPRequestHandler):
                                        "Choose the series folder (containing Season 1, Season 2 …)"),
                                      merker_lesen().get("letzter_pruef_ordner"))
                 self._antwort(pruef_ordner_info(pfad) if pfad else {"ok": False, "abgebrochen": True})
+            elif self.path == "/api/namen":
+                su.namen_setzen(daten.get("titel"), daten.get("jahr"))
+                merker_schreiben(namen=dict(su.NAMEN))
+                if P.bericht and P.serie and not P.status.get("laeuft"):
+                    for st in P.bericht["staffeln"]:
+                        if not st.get("fehler"):
+                            su.namens_vorschlaege(P.ordner, P.serie["name"], st)
+                self._antwort({"ok": True, "namen": dict(su.NAMEN), "pruef": pruef_bericht_json()})
             elif self.path == "/api/pruefen":
                 staffeln = daten.get("staffeln")
                 merker_schreiben(letzte_pruef_serie={"id": int(daten["id"]), "name": daten.get("name")})
@@ -1478,6 +1496,21 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/pruef_rueckgaengig":
                 n = pruef_rueckgaengig()
                 self._antwort({"ok": True, "anzahl": n, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/serienordner_vorschau":
+                self._antwort({"liste": su.serienordner_vorschau(daten.get("pfade") or [], bool(daten.get("jahr", True)),
+                                                                 bool(daten.get("id", True))),
+                               "rueckgaengig": su.ORDNER_LOG.exists() and su.ORDNER_LOG.stat().st_size > 20})
+            elif self.path == "/api/serienordner_umbenennen":
+                if P.status.get("laeuft") or Z.scan.get("laeuft"):
+                    raise RuntimeError(L("Bitte warten, bis Scan bzw. Prüfung fertig ist.",
+                                         "Please wait until the scan or check has finished."))
+                su.protokoll_starten("Oberfläche: Serienordner umbenennen")
+                erledigt, fehler = su.serienordner_umbenennen([(x["pfad"], x["neu"]) for x in daten.get("liste", [])],
+                                                              bibliothek_wurzeln())
+                self._antwort({"ok": True, "anzahl": len(erledigt), "fehler": [{"pfad": a, "grund": b} for a, b in fehler]})
+            elif self.path == "/api/serienordner_rueckgaengig":
+                su.protokoll_starten("Oberfläche: Serienordner – Rückgängig")
+                self._antwort({"ok": True, "anzahl": su.serienordner_rueckgaengig()})
             elif self.path == "/api/bibliothek_wurzel":
                 self._antwort({"wurzeln": bibliothek_wurzel(daten["pfad"], bool(daten.get("entfernen")))})
             elif self.path == "/api/bibliothek_dialog":
@@ -1526,6 +1559,8 @@ def main():
     su.alte_daten_uebernehmen()
     ZAEHLER.__init__()  # Zähler ggf. aus den übernommenen Daten neu laden
     Z.laden()
+    n = merker_lesen().get("namen") or {}
+    su.namen_setzen(n.get("titel"), n.get("jahr"))   # Namensschema (Folgentitel / Jahr) wie zuletzt gewählt
     ws_laden()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}/"

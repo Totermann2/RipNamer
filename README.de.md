@@ -34,6 +34,9 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Oberfläche im Browser, auf Deutsch** (oben rechts auf Englisch umschaltbar), Einstellungsseite mit Verbindungstests, Setup-Seite, die alle nötigen Programme prüft
 - **Doppelfolgen** – eine doppelt lange Datei mit zwei Folgen heißt `S07E23-E24 - Titel A & Titel B.mkv`, so zählt Jellyfin beide Folgen. „Alle abspielen“-Titel, deren Folgen schon einzeln da sind, landen weiter bei den Extras. Im Reiter *Prüfen* gibt es denselben Vorschlag für schon sortierte Doppelfolgen
 - **Specials** – Extras werden mit den Specials (Staffel 0) bei TMDB verglichen; Treffer heißen `S00E05 - Titel.mkv` und bleiben im Staffelordner, zu dem sie gehören (Jellyfin zeigt sie trotzdem unter „Specials“); mit `specials_ordner = season00` kommen sie stattdessen in einen Ordner `Season 00`
+- **Namensschema** – mit oder ohne Folgentitel, auf Wunsch mit dem Jahr der Serie (`Scrubs (2001) - S01E01 - My First Day.mkv`). Im Reiter *Prüfen* lassen sich alle Dateinamen einer Serie auf einmal vereinheitlichen
+- **Serienordner für Jellyfin** – *Bibliothek* → „Serienordner benennen“ benennt Ordner in `Name (Jahr) [tmdbid-123]` um, damit Jellyfin jede Serie sicher findet, auch nach einem Neuaufsetzen (Rückgängig möglich)
+- **Falsche Vergleichs-Untertitel werden erkannt** – gehört ein heruntergeladener Untertitel in Wirklichkeit zu einer anderen Folge, wird er verworfen und bei einer anderen Quelle neu geholt
 - **Warteschlange** – mehrere Staffeln hinzufügen und nacheinander erkennen lassen (z. B. über Nacht). Auf Wunsch werden sichere Treffer gleich umbenannt, sodass für dich nur die unsicheren übrig bleiben
 - **Schneller** – mehrere Dateien werden gleichzeitig gelesen (Einstellung `parallel`, Standard 3)
 - **Zwischenspeicher leeren** – je ein Knopf für heruntergeladene Untertitel und erkannte Texte (Reiter Einstellungen), praktisch zur Fehlersuche

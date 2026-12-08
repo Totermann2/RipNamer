@@ -4,6 +4,23 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 
 🇬🇧 English version: [CHANGELOG.md](CHANGELOG.md)
 
+## 1.10 – 08.12.2026
+
+### Neu
+- **Falsche Vergleichs-Untertitel werden erkannt**: Nach dem Download werden die Vergleichs-Untertitel einer Staffel untereinander verglichen. Sind zwei Folgen fast gleich (z. B. enthält der Download für E10 in Wirklichkeit E08), wird der verworfen, dessen Länge nicht zur Laufzeit bei TMDB passt, und bei der nächsten Quelle neu geholt. Dieselbe falsche Datei wird für diese Folge nie wieder übernommen. Ein Hinweis über der Tabelle sagt, was passiert ist; lässt sich nicht entscheiden, welcher falsch ist, gibt es eine Warnung.
+- **Lange Dateien ohne passende Folge werden Extras**: Wurde eine Datei ganz gelesen und passt zu gar keiner Folge (z. B. eine Doku oder ein Making-of), wird sie jetzt für den Extras-Ordner vorgeschlagen, statt „unsicher“ liegen zu bleiben. Das passiert nur, wenn es für jede Folge einen Vergleichs-Untertitel gibt.
+- **Namensschema wählbar**: Zwei Schalter in den Reitern *Umbenennen* und *Prüfen* – „Folgentitel im Namen“ (`Scrubs - S01E01 - My First Day.mkv` oder `Scrubs - S01E01.mkv`) und „Jahr im Namen“ (`Scrubs (2001) - S01E01 …`, das Jahr der Erstausstrahlung von TMDB, so wie Jellyfin es empfiehlt). Die Wahl wird gemerkt.
+- **Alle Dateinamen vereinheitlichen** (Reiter *Prüfen*, auch aus der Bibliothek): schlägt für jede passende Datei, deren Name abweicht, den einheitlichen Namen vor (z. B. `Scrubs S01E01.mkv` → `Scrubs - S01E01 - My First Day.mkv`), alle angehakt; „✓ Fertig“ benennt alle auf einmal um, „Rückgängig“ geht.
+- **Serienordner für Jellyfin benennen** (*Bibliothek* → „📁 Serienordner benennen“): benennt Serienordner in `Name (Jahr) [tmdbid-123]` um, wie Jellyfin es empfiehlt – so findet Jellyfin jede Serie sicher wieder, auch nach einem Neuaufsetzen. Jahr und ID sind abschaltbar. Vorgeschlagen werden nur Serien, die bei TMDB bekannt sind; nur nach dem Ordnernamen erkannte Serien sind markiert und nicht vorab angehakt. Bibliothek-Cache, Prüf-Verlauf, Ausnahmen und Fehlliste ziehen mit um. „Rückgängig“ macht den letzten Durchgang rückgängig.
+- Eine ID im Ordnernamen (`[tmdbid-123]`, auch `[tmdb-123]`) wird bei der TMDB-Suche direkt verwendet.
+
+### Behoben
+- **SubDL-Download-Limit**: Nach dem ersten „Too Many Requests“ (429) wird SubDL übersprungen und die nächste Quelle versucht, statt dutzende Downloads zu probieren. Untertitel einzelner Folgen, die gar nicht fehlen, werden nicht mehr heruntergeladen (spart das Limit).
+- **API-Schlüssel stehen nicht mehr im Protokoll** und in Fehlermeldungen.
+- SubSource: Das Warten nach dem Limit schlägt nicht mehr fehl, wenn der Server eine Uhrzeit statt Sekunden schickt.
+- Drei oder mehr identische Vergleichs-Untertitel (kam bei Specials vor) werden alle verworfen.
+- **Umbenennen bei belegtem Namen**: Heißt eine vorhandene Datei schon so und wird nicht selbst umbenannt (z. B. eine ältere Sicherung derselben Folge), kommt sie im selben Schritt nach `_aussortiert`, statt dass das Umbenennen abbricht. „Rückgängig“ holt sie zurück.
+
 ## 1.9 – 02.12.2026
 
 ### Neu

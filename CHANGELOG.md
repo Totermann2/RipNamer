@@ -4,6 +4,23 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `s
 
 🇩🇪 Deutsche Version: [CHANGELOG.de.md](CHANGELOG.de.md)
 
+## 1.10 – 2026-12-08
+
+### New
+- **Wrong reference subtitles are detected**: after downloading, the reference subtitles of a season are compared with each other. If two episodes are almost identical (e.g. the download for E10 actually contains E08), the one whose length doesn't fit the TMDB runtime is discarded and fetched again from the next source. The same wrong file is never accepted again for that episode. A note above the results table tells you what happened; if it can't be decided which one is wrong, you get a warning instead.
+- **Long files that match no episode become extras**: if a whole file was read and it matches no episode at all (e.g. a documentary or making-of), it is now suggested for the extras folder instead of staying "uncertain". This only happens when every episode has a reference subtitle.
+- **Naming scheme you can choose**: two switches in the *Rename* and *Check* tabs – "Episode title in name" (`Scrubs - S01E01 - My First Day.mkv` or `Scrubs - S01E01.mkv`) and "Year in name" (`Scrubs (2001) - S01E01 …`, the year of the first broadcast from TMDB, as Jellyfin recommends it). The choice is remembered.
+- **Make all file names consistent** (*Check* tab, also from the library): suggests the consistent name for every matching file whose name differs (e.g. `Scrubs S01E01.mkv` → `Scrubs - S01E01 - My First Day.mkv`), all ticked; "✓ Done" renames them in one go, "Undo" works.
+- **Name series folders for Jellyfin** (*Library* → "📁 Name series folders"): renames series folders to `Name (Year) [tmdbid-123]`, as Jellyfin recommends, so every series is found reliably even after reinstalling Jellyfin. Year and ID can be switched off. Only series known on TMDB are suggested; series recognised only from the folder name are marked and not pre-ticked. Library cache, check history, exceptions and the missing list move along. "Undo" reverts the last run.
+- An ID in the folder name (`[tmdbid-123]`, also `[tmdb-123]`) is used directly when looking the series up on TMDB.
+
+### Fixed
+- **SubDL download limit**: after the first "Too Many Requests" (429) SubDL is skipped and the next source is tried, instead of trying dozens of downloads. Single-episode subtitles for episodes that aren't missing are no longer downloaded (saves the limit).
+- **API keys no longer appear in the log** or in error messages.
+- SubSource: waiting after its rate limit no longer fails when the server sends a time instead of seconds.
+- Three or more identical reference subtitles (seen with specials) are all discarded.
+- **Rename when the name is taken**: if an existing file already has the target name and isn't renamed itself (e.g. an older backup of the same episode), it is moved to `_aussortiert` in the same step instead of the rename failing. "Undo" restores it.
+
 ## 1.9 – 2026-12-02
 
 ### New

@@ -33,6 +33,9 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Browser-based UI in German and English** (starts in German, switch top right), settings page with connection tests, setup page that checks all required programs
 - **Double episodes** – a double-length file that contains two episodes is named `S07E23-E24 - Title A & Title B.mkv`, so Jellyfin counts both. "Play all" titles whose episodes already exist separately still go to the extras. The *Check* tab suggests the same name for already sorted double episodes
 - **Specials** – extras are compared with the specials (season 0) on TMDB; matches are named `S00E05 - Title.mkv` and stay in the season folder they belong to (Jellyfin still lists them under "Specials"); with `specials_ordner = season00` they go into a `Season 00` folder instead
+- **Naming scheme** – with or without episode title, optionally with the series year (`Scrubs (2001) - S01E01 - My First Day.mkv`). The *Check* tab can make all file names of a series consistent in one go
+- **Series folders for Jellyfin** – *Library* → "Name series folders" renames folders to `Name (Year) [tmdbid-123]`, so Jellyfin finds every series reliably, even after a reinstall (undo possible)
+- **Wrong reference subtitles are detected** – if a downloaded subtitle actually belongs to another episode, it is discarded and fetched again from another source
 - **Queue** – add several seasons and let them run one after another (e.g. overnight). Optionally renames all safe matches right away, so only uncertain files are left for you
 - **Faster** – several files are read at the same time (setting `parallel`, default 3)
 - **Clear cache** – one button each for downloaded subtitles and recognised text (Settings tab), handy when something was detected wrongly

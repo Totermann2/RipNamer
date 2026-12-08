@@ -24,6 +24,7 @@ import argparse
 import concurrent.futures
 import configparser
 import csv
+import datetime
 import hashlib
 import io
 import json
@@ -50,7 +51,7 @@ try:
 except ImportError:
     sys.exit("Fehlt: Pillow  ->  pip install requests pillow")
 
-VERSION = "1.9"
+VERSION = "1.10"
 if getattr(sys, "frozen", False):   # als RipNamer.exe gestartet (PyInstaller)
     SKRIPT_ORDNER = Path(sys.executable).resolve().parent          # Daten und config.ini neben der EXE
     RESSOURCEN_ORDNER = Path(getattr(sys, "_MEIPASS", SKRIPT_ORDNER))  # app.html und assets aus der EXE
@@ -158,8 +159,14 @@ def info(text=""):
     log(text)
 
 
+def ohne_schluessel(text):
+    """Entfernt API-Schlüssel aus Fehlermeldungen und Adressen (z. B. ...?api_key=geheim)."""
+    return re.sub(r"(api_key=|apikey=|token=)[^&\s)'\"]+", r"\1***", str(text), flags=re.I)
+
+
 def log(text=""):
     """Schreibt nur ins Protokoll (Details für die Fehlersuche)."""
+    text = ohne_schluessel(text)
     if PROTOKOLL:
         PROTOKOLL.write(f"{time.strftime('%H:%M:%S')} {text}\n")
         PROTOKOLL.flush()
@@ -1021,6 +1028,75 @@ def laufzeit_aus_tmdb(folgen):
 #  Untertitel-Quellen
 # --------------------------------------------------------------------------- #
 
+AEHNLICH_GRENZE = 0.5   # verschiedene Folgen einer Serie teilen ca. 10–20 % der Wortpaare, dieselbe Folge > 80 %
+
+
+def aehnlichkeit(a, b):
+    """Anteil gemeinsamer Wortpaare (bezogen auf den kleineren Text), 0 bis 1."""
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
+def srt_ende_minuten(roh):
+    """Zeitpunkt des letzten Untertitels in Minuten (None, wenn keine Zeitangaben)."""
+    zeiten = re.findall(r"-->\s*(\d+):(\d\d):(\d\d)", roh)
+    if not zeiten:
+        return None
+    return max(int(h) * 60 + int(m) + int(s_) / 60 for h, m, s_ in zeiten)
+
+
+def referenzen_pruefen(cache, episoden, laufzeiten=None):
+    """Sucht Vergleichs-Untertitel, die fast gleich sind (z. B. falsch beschriftete Downloads:
+    'E10' enthält in Wirklichkeit E08). Gibt (zu_verwerfen [ep], hinweise [dict]) zurück.
+    Welche Datei falsch ist, entscheidet die Länge: Der letzte Untertitel muss zur Laufzeit der Folge
+    laut TMDB passen. Lässt sich das nicht entscheiden, wird nichts verworfen, nur gewarnt."""
+    laufzeiten = laufzeiten or {}
+    roh = {ep: cache.pfad(ep).read_text(encoding="utf-8") for ep in sorted(episoden) if cache.hat(ep)}
+    bg = {ep: bigramme(srt_zu_text(t)) for ep, t in roh.items()}
+    eps = [ep for ep in bg if bg[ep]]
+    # Gruppen ähnlicher Untertitel bilden
+    gruppe = {ep: {ep} for ep in eps}
+    for i, a in enumerate(eps):
+        for b in eps[i + 1:]:
+            if aehnlichkeit(bg[a], bg[b]) >= AEHNLICH_GRENZE:
+                g = gruppe[a] | gruppe[b]
+                for x in g:
+                    gruppe[x] = g
+    verwerfen, hinweise, gesehen = [], [], set()
+    for ep in eps:
+        g = gruppe[ep]
+        if len(g) < 2 or min(g) in gesehen:
+            continue
+        gesehen.add(min(g))
+        abweichung = {}
+        for x in g:
+            ende, soll = srt_ende_minuten(roh[x]), laufzeiten.get(x)
+            if ende and soll:
+                abweichung[x] = abs(ende - soll)
+        folgen = sorted(g)
+        if len(abweichung) == len(g):
+            beste = min(abweichung, key=abweichung.get)
+            rest = [x for x in folgen if x != beste]
+            if all(abweichung[x] - abweichung[beste] >= 3 for x in rest):
+                verwerfen += rest
+                hinweise.append({"art": "verworfen", "folgen": rest, "gleich_wie": beste})
+                info("  Vergleichs-Untertitel " + ", ".join(f"E{x:02d}" for x in rest)
+                     + f" enthält in Wirklichkeit E{beste:02d} – wird neu geladen")
+                continue
+        if len(g) >= 3:
+            # drei oder mehr Folgen mit demselben Text: höchstens eine kann stimmen -> alle neu laden
+            verwerfen += folgen
+            hinweise.append({"art": "verworfen", "folgen": folgen, "gleich_wie": None})
+            info(f"  {len(folgen)} Vergleichs-Untertitel sind identisch (" + ", ".join(f"E{x:02d}" for x in folgen[:8])
+                 + (" …" if len(folgen) > 8 else "") + ") – werden verworfen")
+            continue
+        hinweise.append({"art": "unklar", "folgen": folgen})
+        info("  Achtung: Die Vergleichs-Untertitel " + ", ".join(f"E{x:02d}" for x in folgen)
+             + " sind fast gleich – einer davon ist vermutlich falsch")
+    return verwerfen, hinweise
+
+
 class UntertitelCache:
     def __init__(self, tmdb_id, staffel, sprache):
         self.ordner = CACHE_ORDNER / "subs" / f"{tmdb_id}" / f"S{staffel:02d}_{sprache}"
@@ -1032,8 +1108,38 @@ class UntertitelCache:
     def hat(self, ep):
         return self.pfad(ep).exists()
 
+    def abgelehnt_ordner(self):
+        return self.ordner / "abgelehnt"
+
+    def abgelehnte(self, ep):
+        """Bigramme der Untertitel, die für diese Folge schon als falsch erkannt wurden."""
+        o = self.abgelehnt_ordner()
+        if not o.is_dir():
+            return []
+        return [bigramme(srt_zu_text(p.read_text(encoding="utf-8")))
+                for p in sorted(o.glob(f"E{ep:02d}_*.srt"))]
+
     def speichern(self, ep, text):
+        """Speichert einen Vergleichs-Untertitel. Gibt False zurück (und speichert nicht), wenn derselbe
+        Text für diese Folge schon einmal als falsch verworfen wurde."""
+        neu = bigramme(srt_zu_text(text))
+        for alt in self.abgelehnte(ep):
+            if neu and alt and aehnlichkeit(neu, alt) >= AEHNLICH_GRENZE:
+                info(f"    E{ep:02d}: derselbe falsche Untertitel wie zuvor – nicht übernommen")
+                return False
         self.pfad(ep).write_text(text, encoding="utf-8")
+        return True
+
+    def verwerfen(self, ep):
+        """Verschiebt den Untertitel einer Folge nach abgelehnt/ (wird nicht noch einmal übernommen)."""
+        if not self.hat(ep):
+            return
+        o = self.abgelehnt_ordner()
+        o.mkdir(exist_ok=True)
+        nr = 1
+        while (o / f"E{ep:02d}_{nr}.srt").exists():
+            nr += 1
+        self.pfad(ep).replace(o / f"E{ep:02d}_{nr}.srt")
 
     def alle(self):
         erg = {}
@@ -1058,7 +1164,7 @@ def subdl_laden(api_key, tmdb_id, staffel, sprache, cache, fehlend):
                              params={**basis, **extra}, timeout=30)
             d = r.json()
         except Exception as e:
-            info(f"  SubDL-Fehler: {e}")
+            info(f"  SubDL-Fehler: {ohne_schluessel(e)}")
             return
         if not d.get("status"):
             info(f"  SubDL: {d.get('error') or 'keine Treffer'}")
@@ -1067,13 +1173,23 @@ def subdl_laden(api_key, tmdb_id, staffel, sprache, cache, fehlend):
             url = sub.get("url")
             if not url or url in gesehen or not (fehlend - set(cache.alle())):
                 continue
+            # Einzelfolgen, die gar nicht fehlen, nicht herunterladen (spart das Download-Limit)
+            try:
+                sub_ep = int(sub.get("episode") or 0)
+            except (TypeError, ValueError):
+                sub_ep = 0
+            if sub_ep and sub_ep not in (fehlend - set(cache.alle())):
+                continue
             gesehen.add(url)
             try:
                 z = requests.get("https://dl.subdl.com" + url, timeout=60)
+                if z.status_code == 429:
+                    info("  SubDL: Download-Limit erreicht (zu viele Downloads) – versuche die nächste Quelle")
+                    return
                 z.raise_for_status()
                 archiv = zipfile.ZipFile(io.BytesIO(z.content))
             except Exception as e:
-                info(f"  SubDL: Download fehlgeschlagen ({e})")
+                info(f"  SubDL: Download fehlgeschlagen ({ohne_schluessel(e)})")
                 continue
             for name in archiv.namelist():
                 if not name.lower().endswith(".srt"):
@@ -1104,7 +1220,7 @@ def gestdown_laden(tvdb_id, staffel, sprache, cache, fehlend):
         r.raise_for_status()
         shows = r.json().get("shows", [])
     except Exception as e:
-        info(f"  Gestdown-Fehler: {e}")
+        info(f"  Gestdown-Fehler: {ohne_schluessel(e)}")
         return
     if not shows:
         info("  Gestdown: Serie nicht vorhanden")
@@ -1133,13 +1249,28 @@ def gestdown_laden(tvdb_id, staffel, sprache, cache, fehlend):
             try:
                 d = s.get(basis + subs[0]["downloadUri"], timeout=60, allow_redirects=True)
                 d.raise_for_status()
-                cache.speichern(ep, lese_textdatei(d.content))
-                geladen += 1
+                if cache.speichern(ep, lese_textdatei(d.content)):
+                    geladen += 1
             except Exception as e:
                 info(f"  Gestdown: Download E{ep:02d} fehlgeschlagen ({e})")
             break
         time.sleep(0.5)
     info(f"  Gestdown: {geladen} Folgen geladen")
+
+
+def _wartezeit(kopf, standard=10):
+    """Wartezeit aus einem Rate-Limit-Header: Sekunden ('30') oder Zeitpunkt ('2026-12-08T13:19:05.658Z')."""
+    warte = standard
+    if kopf:
+        try:
+            warte = int(float(kopf))
+        except ValueError:
+            try:
+                ziel = datetime.datetime.fromisoformat(kopf.replace("Z", "+00:00"))
+                warte = (ziel - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+            except ValueError:
+                pass
+    return min(max(int(warte) + 1, 2), 60)
 
 
 def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehlend):
@@ -1155,8 +1286,7 @@ def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehle
         for _ in range(3):
             r = s.get(basis + pfad, params={"api_key": api_key, **params}, timeout=60)
             if r.status_code == 429:
-                warte = int(r.headers.get("X-RateLimit-Reset") or 0) or 10
-                warte = min(max(warte, 2), 60)
+                warte = _wartezeit(r.headers.get("X-RateLimit-Reset"))
                 info(f"  SubSource: Limit, warte {warte} s ...")
                 time.sleep(warte)
                 continue
@@ -1170,7 +1300,7 @@ def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehle
         r.raise_for_status()
         treffer = r.json().get("data", [])
     except Exception as e:
-        info(f"  SubSource-Fehler: {e}")
+        info(f"  SubSource-Fehler: {ohne_schluessel(e)}")
         return
     if not treffer:
         info("  SubSource: Serie nicht gefunden")
@@ -1199,10 +1329,10 @@ def subsource_laden(api_key, imdb_id, serienname, staffel, sprache, cache, fehle
                 # bei mehreren Dateien die nehmen, die zur Folge passt
                 passend = [n for n in srts if episode_aus_dateiname(Path(n).name) == (staffel, ep)]
                 inhalt = archiv.read((passend or srts)[0])
-            cache.speichern(ep, lese_textdatei(inhalt))
-            geladen += 1
+            if cache.speichern(ep, lese_textdatei(inhalt)):
+                geladen += 1
         except Exception as e:
-            info(f"  SubSource: E{ep:02d} fehlgeschlagen ({e})")
+            info(f"  SubSource: E{ep:02d} fehlgeschlagen ({ohne_schluessel(e)})")
         time.sleep(1)
     info(f"  SubSource: {geladen} Folgen geladen")
 
@@ -1276,8 +1406,8 @@ class OpenSubtitles:
                 continue
             d = r.json()
             datei = requests.get(d["link"], timeout=60)
-            cache.speichern(ep, lese_textdatei(datei.content))
-            info(f"    E{ep:02d} geladen (noch {d.get('remaining', '?')} Downloads heute)")
+            if cache.speichern(ep, lese_textdatei(datei.content)):
+                info(f"    E{ep:02d} geladen (noch {d.get('remaining', '?')} Downloads heute)")
             time.sleep(1)
 
 
@@ -1515,7 +1645,7 @@ def ist_extra_vorschlag(ergebnis):
     und Dateien ganz ohne Untertitel. Unsichere oder nicht erkannte Dateien bleiben liegen."""
     h = ergebnis["hinweis"]
     return (ergebnis["ep"] is None and ergebnis["status"] == "-"
-            and (h.startswith("übersprungen") or "gar keine Untertitel" in h))
+            and (h.startswith("übersprungen") or h.startswith("kein Treffer") or "gar keine Untertitel" in h))
 
 
 def extras_name(muster, staffel, nr, endung=".mkv"):
@@ -1590,25 +1720,33 @@ def leere_ordner_entfernen(ordner, kandidaten):
 
 
 def untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden):
-    """Lädt fehlende Vergleichs-Untertitel aus allen Quellen. Gibt {ep: text} zurück."""
+    """Lädt fehlende Vergleichs-Untertitel aus allen Quellen und prüft sie untereinander.
+    Gibt ({ep: text}, cache) zurück; cache.hinweise enthält Warnungen zu falschen Untertiteln."""
     sprache = cfg.get("allgemein", "sprache", fallback="en")
     cache = UntertitelCache(tmdb_id, staffel, sprache)
-    fehlend = set(episoden) - set(cache.alle())
-    if fehlend:
+    cache.hinweise = []
+    k = lambda abschnitt, feld: cfg.get(abschnitt, feld, fallback="").strip()
+    quellen = None
+
+    def laden():
+        nonlocal quellen
+        fehlend = set(episoden) - set(cache.alle())
+        if not fehlend:
+            return
         info(f"Lade Untertitel für {len(fehlend)} Folgen ...")
-        imdb_id, tvdb_id = tmdb.externe_ids(tmdb_id)
-        k = lambda abschnitt, feld: cfg.get(abschnitt, feld, fallback="").strip()
-        os_client = OpenSubtitles(k("opensubtitles", "api_key"), k("opensubtitles", "username"),
-                                  k("opensubtitles", "password"))
-        quellen = [  # Reihenfolge: großzügigste Quelle zuerst, OpenSubtitles (Tageslimit) zuletzt
-            lambda f: subdl_laden(k("subdl", "api_key"), tmdb_id, staffel, sprache, cache, f),
-            lambda f: gestdown_laden(tvdb_id if cfg.get("gestdown", "aktiv", fallback="ja")
-                                     .lower() not in ("nein", "no", "0", "false") else None,
-                                     staffel, sprache, cache, f),
-            lambda f: subsource_laden(k("subsource", "api_key"), imdb_id, serienname, staffel,
-                                      sprache, cache, f),
-            lambda f: os_client.laden(tmdb_id, staffel, sprache, cache, f),
-        ]
+        if quellen is None:
+            imdb_id, tvdb_id = tmdb.externe_ids(tmdb_id)
+            os_client = OpenSubtitles(k("opensubtitles", "api_key"), k("opensubtitles", "username"),
+                                      k("opensubtitles", "password"))
+            quellen = [  # Reihenfolge: großzügigste Quelle zuerst, OpenSubtitles (Tageslimit) zuletzt
+                lambda f: subdl_laden(k("subdl", "api_key"), tmdb_id, staffel, sprache, cache, f),
+                lambda f: gestdown_laden(tvdb_id if cfg.get("gestdown", "aktiv", fallback="ja")
+                                         .lower() not in ("nein", "no", "0", "false") else None,
+                                         staffel, sprache, cache, f),
+                lambda f: subsource_laden(k("subsource", "api_key"), imdb_id, serienname, staffel,
+                                          sprache, cache, f),
+                lambda f: os_client.laden(tmdb_id, staffel, sprache, cache, f),
+            ]
         for quelle in quellen:
             fehlend = set(episoden) - set(cache.alle())
             if not fehlend:
@@ -1616,9 +1754,30 @@ def untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden):
             try:
                 quelle(fehlend)
             except Exception as e:
-                info(f"  Quelle übersprungen wegen Fehler: {e}")
+                info(f"  Quelle übersprungen wegen Fehler: {ohne_schluessel(e)}")
+
+    laden()
+    # Falsch beschriftete Downloads finden (z. B. 'E10' enthält E08) und durch andere Quellen ersetzen
+    laufzeiten = None
+    for _runde in range(3):
+        if laufzeiten is None:
+            try:
+                d = tmdb._get(f"/tv/{tmdb_id}/season/{staffel}")
+                laufzeiten = {e["episode_number"]: e["runtime"] for e in d.get("episodes", []) if e.get("runtime")}
+            except Exception:
+                laufzeiten = {}
+        verwerfen, hinweise = referenzen_pruefen(cache, episoden, laufzeiten)
+        if not verwerfen:
+            cache.hinweise += [h for h in hinweise if h["art"] == "unklar"]
+            break
+        cache.hinweise += [h for h in hinweise if h["art"] == "verworfen"]
+        for ep in verwerfen:
+            cache.verwerfen(ep)
+        laden()
     referenzen = {ep: t for ep, t in cache.alle().items() if ep in episoden}
     fehlend = sorted(set(episoden) - set(referenzen))
+    for h in cache.hinweise:
+        h["ersetzt"] = [x for x in h["folgen"] if x in referenzen] if h["art"] == "verworfen" else []
     info(f"Untertitel vorhanden: {len(referenzen)}/{len(episoden)}"
          + (f"  (fehlen: {', '.join(f'E{e:02d}' for e in fehlend)})" if fehlend else ""))
     return referenzen, cache
@@ -1693,6 +1852,7 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         return ok, f"({werte[0]:.0%}, Abstand {werte[0] - werte[1]:.0%})"
 
     scores, hinweise, quellen = {}, {}, {}
+    kein_treffer = {}   # ganz gelesen, aber zu keiner Folge passend -> Extra (Werte nur für die Anzeige)
     doppel_kandidaten = set()   # doppelt lange Dateien: Doppelfolge oder 'Alle abspielen' – wird nach dem Lesen entschieden
     zu_lesen = []
     for d in dateien:
@@ -1748,6 +1908,13 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
         info(f"      {d.name}: {quelle}, bester Treffer E{best:02d} ({scores[d][best]:.0%})")
         top = sorted(scores[d].items(), key=lambda x: -x[1])[:3]
         log(f"  {d.name} Top 3: " + ", ".join(f"E{e:02d}={v:.1%}" for e, v in top))
+        # Ganze Datei gelesen, aber zu keiner Folge passend (z. B. Doku, Making-of): Extra.
+        # Nur wenn es für jede Folge einen Vergleich gibt – sonst könnte es die Folge ohne Vergleich sein.
+        if (scores[d][best] < min_score and "ganze Datei" in (quelle or "") and d not in doppel_kandidaten
+                and all(ep in referenzen for ep in episoden)):
+            hinweise[d] = f"kein Treffer: passt zu keiner Folge (beste E{best:02d} mit {scores[d][best]:.0%}) – vermutlich Extra"
+            info(f"      {d.name}: passt zu keiner Folge – vermutlich Extra (Doku, Making-of …)")
+            kein_treffer[d] = scores.pop(d)
     if fortschritt:
         fortschritt(len(dateien), len(dateien), "")
 
@@ -1806,6 +1973,13 @@ def analysieren(cfg, dateien, episoden, referenzen, auch_unsichere=False, fortsc
     for d in dateien:
         sc = scores.get(d, {})
         ep = zuordnung.get(d)
+        if d in kein_treffer:
+            ergebnisse.append({
+                "datei": d, "ep": None, "doppel": None, "vorschlag": None, "status": "-", "score": 0,
+                "abstand": 0, "quelle": quellen.get(d, ""), "hinweis": hinweise[d],
+                "top": sorted(kein_treffer[d].items(), key=lambda x: -x[1])[:3],
+                "dauer": dauer.get(d, 0), "zeit": round(zeit.get(d, 0), 2)})
+            continue
         if ep is None and sicherheit.get(d) == "??":  # unsicher: besten Kandidaten trotzdem zeigen
             ep_vorschlag = max(sc, key=sc.get) if sc else None
         else:
@@ -2058,6 +2232,7 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
     schnell_score = cfg.getfloat("allgemein", "schnell_min_score", fallback=0.50)
     schnell_abstand = cfg.getfloat("allgemein", "schnell_min_abstand", fallback=0.25)
     abbrechen = abbrechen or (lambda: False)
+    jahr_holen(tmdb, tmdb_id, serienname)
     ordner = Path(ordner)
 
     gruppen, ohne = serie_dateien(ordner)
@@ -2225,7 +2400,7 @@ def _pruef_eintrag(datei, staffel, folgen, status=None, hinweis=""):
             "nicht_bei_tmdb": [], "ohne_vergleich": False, "keine_untertitel": False, "zaehlung": None,
             "ausnahme": False, "status_vorher": None,
             "doppelt_mit": [], "vertauscht_mit": None, "inhalt_schon_da": None, "vorschlag": None,
-            "doppel_vorschlag": None}
+            "doppel_vorschlag": None, "namens_vorschlag": False}
 
 
 def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen=None):
@@ -2297,6 +2472,7 @@ def _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, au
                                                            e["datei"].suffix))
                     if not ziel.exists():
                         e.update(vorschlag=relativ(ordner, ziel), doppel_vorschlag=folgen)
+    namens_vorschlaege(ordner, serienname, st)
     dateien.sort(key=lambda e: (PRUEF_RANG.get(e["status"], 8), e["name_folgen"][0], rel(e)))
 
 
@@ -2471,9 +2647,14 @@ def bibliothek_tmdb(tmdb, ordner, name, tmdb_id=None):
     alt = cache.get(schluessel)
     if alt and (not tmdb_id or alt.get("id") == tmdb_id) and time.time() - alt.get("zeit", 0) < 7 * 86400:
         return alt
+    if not tmdb_id:   # ID im Ordnernamen, z. B. „Scrubs (2001) [tmdbid-4556]“ – die gilt dann sicher
+        m = ID_IM_NAMEN.search(name)
+        if m:
+            tmdb_id = int(m.group(1))
     automatisch = not tmdb_id
     if not tmdb_id:
-        such = re.sub(r"\s*[\(\[]\d{4}[\)\]]\s*$", "", name).strip()
+        such = ID_IM_NAMEN.sub("", name)
+        such = re.sub(r"\s*[\(\[]\d{4}[\)\]]\s*$", "", such).strip()
         treffer = tmdb._get("/search/tv", query=such).get("results", [])
         if not treffer and " - " in such:
             treffer = tmdb._get("/search/tv", query=such.split(" - ")[0]).get("results", [])
@@ -2492,6 +2673,149 @@ def bibliothek_tmdb(tmdb, ordner, name, tmdb_id=None):
     cache[schluessel] = info_
     _json_schreiben(TMDB_BIB_DATEI, cache)
     return info_
+
+
+# --------------------------------------------------------------------------- #
+#  Serienordner nach Jellyfin-Schema benennen: „Scrubs (2001) [tmdbid-4556]“
+# --------------------------------------------------------------------------- #
+
+ID_IM_NAMEN = re.compile(r"\s*[\[\(\{]\s*(?:tmdbid|tmdb|tmbid)\s*[-=]\s*(\d+)\s*[\]\)\}]", re.I)
+ORDNER_LOG = DATEN_ORDNER / "folder_renames.csv"   # umbenannte Serienordner (für Rückgängig)
+
+
+def serienordner_name(name, jahr=None, tmdb_id=None, mit_jahr=True, mit_id=True):
+    """Ordnername nach Jellyfin-Empfehlung: Name (Jahr) [tmdbid-123]."""
+    text = dateiname_sauber(name)
+    if mit_jahr and jahr and not re.search(r"\(\d{4}\)\s*$", text):
+        text += f" ({jahr})"
+    if mit_id and tmdb_id:
+        text += f" [tmdbid-{tmdb_id}]"
+    return text
+
+
+def serienordner_vorschau(pfade, mit_jahr=True, mit_id=True):
+    """Für jeden Serienordner: neuer Name aus den TMDB-Daten der Bibliothek (nur wenn die Serie bekannt ist)."""
+    cache = _json_lesen(TMDB_BIB_DATEI, {})
+    liste = []
+    for pfad in pfade:
+        p = Path(pfad)
+        d = cache.get(_ausnahmen_schluessel(p)) or {}
+        if not d.get("id") or not d.get("name"):
+            continue
+        neu = serienordner_name(d["name"], d.get("jahr"), d["id"], mit_jahr, mit_id)
+        ziel = p.with_name(neu)
+        liste.append({"pfad": str(p), "alt": p.name, "neu": neu, "id": d["id"], "name": d["name"],
+                      "jahr": d.get("jahr"), "automatisch": bool(d.get("automatisch")),
+                      "gleich": neu == p.name,
+                      "belegt": neu.lower() != p.name.lower() and ziel.exists()})
+    return liste
+
+
+def _pfad_umschreiben(wert, alt_key, neu_key, neu_pfad):
+    """Ersetzt den alten Serienordner am Anfang eines Pfads (auch in Schlüsseln wie 'pfad|3|8')."""
+    n = os.path.normcase(wert)
+    if n == alt_key or n.startswith(alt_key + os.sep) or n.startswith(alt_key + "|"):
+        basis = neu_key if wert == n else neu_pfad
+        return basis + wert[len(alt_key):]
+    return wert
+
+
+def _daten_umziehen(alt, neu):
+    """Bibliothek-Cache, Prüf-Verlauf, Ausnahmen und Fehlliste auf den neuen Ordnernamen umstellen."""
+    alt_key, neu_key = _ausnahmen_schluessel(alt), _ausnahmen_schluessel(neu)
+    neu_pfad = str(neu)
+
+    def umschreiben(x):
+        if isinstance(x, dict):
+            return {(_pfad_umschreiben(k, alt_key, neu_key, neu_pfad) if isinstance(k, str) else k): umschreiben(v)
+                    for k, v in x.items()}
+        if isinstance(x, list):
+            return [umschreiben(v) for v in x]
+        if isinstance(x, str):
+            return _pfad_umschreiben(x, alt_key, neu_key, neu_pfad)
+        return x
+
+    for datei in (TMDB_BIB_DATEI, VERLAUF_DATEI, AUSNAHMEN_DATEI, FEHLEND_DATEI):
+        if datei.exists():
+            daten = _json_lesen(datei, None)
+            if daten is not None:
+                _json_schreiben(datei, umschreiben(daten))
+
+
+def serienordner_umbenennen(liste, wurzeln):
+    """liste: [(pfad, neuer_name)]. Benennt Serienordner um (nur direkt unter einem Ordner der Bibliothek-
+    Stammordner), stellt die gespeicherten Daten um und protokolliert für Rückgängig.
+    Gibt (erledigt [(alt, neu)], fehler [(pfad, grund)]) zurück."""
+    erlaubt = [Path(w).resolve() for w in wurzeln]
+    zeit = time.strftime("%Y-%m-%d %H:%M:%S")
+    erledigt, fehler = [], []
+    for pfad, neu in liste:
+        alt = Path(pfad)
+        neu = str(neu or "").strip()
+        if not neu or neu != dateiname_sauber(neu) or neu.startswith((".", "_")):
+            fehler.append((pfad, "ungültiger Name"))
+            continue
+        if not alt.is_dir() or not any(w == alt.resolve() or w in alt.resolve().parents for w in erlaubt):
+            fehler.append((pfad, "nicht in der Bibliothek"))
+            continue
+        ziel = alt.with_name(neu)
+        if ziel.name == alt.name:
+            continue
+        if ziel.exists() and ziel.name.lower() != alt.name.lower():
+            fehler.append((pfad, f"„{neu}“ gibt es schon"))
+            continue
+        try:
+            if ziel.name.lower() == alt.name.lower():   # nur Groß-/Kleinschreibung: über Zwischennamen
+                tmp = alt.with_name(f"{TMP_PREFIX}{alt.name}")
+                alt.rename(tmp)
+                tmp.rename(ziel)
+            else:
+                alt.rename(ziel)
+        except OSError as e:
+            fehler.append((pfad, f"{e.strerror or e} – ist eine Datei daraus gerade geöffnet?"))
+            continue
+        _daten_umziehen(alt, ziel)
+        neu_log = not ORDNER_LOG.exists()
+        ORDNER_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(ORDNER_LOG, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f, delimiter=";")
+            if neu_log:
+                w.writerow(["alt", "neu", "zeit"])
+            w.writerow([str(alt), str(ziel), zeit])
+        info(f"  {alt.name} -> {ziel.name}")
+        erledigt.append((str(alt), str(ziel)))
+    return erledigt, fehler
+
+
+def serienordner_rueckgaengig():
+    """Macht die letzte Ordner-Umbenennung (alle Ordner eines Durchgangs) rückgängig. Gibt die Anzahl zurück."""
+    if not ORDNER_LOG.exists():
+        return 0
+    with open(ORDNER_LOG, newline="", encoding="utf-8") as f:
+        zeilen = list(csv.DictReader(f, delimiter=";"))
+    if not zeilen:
+        return 0
+    letzte = zeilen[-1]["zeit"]
+    gruppe = [z for z in zeilen if z["zeit"] == letzte]
+    n = 0
+    for z in reversed(gruppe):
+        alt, neu = Path(z["alt"]), Path(z["neu"])
+        if neu.is_dir() and (not alt.exists() or alt.name.lower() == neu.name.lower()):
+            tmp = neu.with_name(f"{TMP_PREFIX}{neu.name}")
+            neu.rename(tmp)
+            tmp.rename(alt)
+            _daten_umziehen(neu, alt)
+            info(f"  {neu.name} -> {alt.name}")
+            n += 1
+        else:
+            info(f"  übersprungen: {neu.name}")
+    rest = [z for z in zeilen if z["zeit"] != letzte]
+    with open(ORDNER_LOG, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["alt", "neu", "zeit"])
+        for z in rest:
+            w.writerow([z["alt"], z["neu"], z["zeit"]])
+    return n
 
 
 def verlauf_lesen():
@@ -2593,13 +2917,78 @@ def pruef_bericht_ausgeben(ordner, bericht):
     return probleme
 
 
+# Namensschema der Folgen: mit Folgentitel (Standard) und/oder Erscheinungsjahr der Serie.
+# „Scrubs (2001) - S01E01 - My First Day.mkv“ – Jellyfin nutzt das Jahr, um die richtige Serie zu finden.
+NAMEN = {"titel": True, "jahr": False}
+JAHRE = {}   # Serienname -> Jahr der Erstausstrahlung (von TMDB)
+
+
+def namen_setzen(titel=None, jahr=None):
+    if titel is not None:
+        NAMEN["titel"] = bool(titel)
+    if jahr is not None:
+        NAMEN["jahr"] = bool(jahr)
+
+
+def jahr_merken(serienname, jahr):
+    jahr = str(jahr or "")[:4]
+    if serienname and jahr.isdigit():
+        JAHRE[serienname] = jahr
+
+
+def jahr_holen(tmdb, tmdb_id, serienname):
+    """Holt das Jahr der Erstausstrahlung bei TMDB (einmal pro Serie)."""
+    if serienname in JAHRE or not tmdb_id:
+        return
+    try:
+        jahr_merken(serienname, tmdb._get(f"/tv/{tmdb_id}").get("first_air_date"))
+    except Exception:
+        pass
+
+
+def serie_im_namen(serienname):
+    """Serienname für Dateinamen, je nach Einstellung mit Jahr: „Scrubs (2001)“."""
+    j = JAHRE.get(serienname)
+    if NAMEN["jahr"] and j and not re.search(r"\(\d{4}\)\s*$", serienname):
+        return f"{serienname} ({j})"
+    return serienname
+
+
 def neuer_name(serienname, staffel, ep, titel, endung=".mkv"):
     """ep: Folgennummer oder Liste (Doppelfolge [23, 24] -> "S07E23-E24", so erkennt Jellyfin beide Folgen).
-    titel: Titel oder Liste der Titel (bei Doppelfolgen mit " & " verbunden)."""
+    titel: Titel oder Liste der Titel (bei Doppelfolgen mit " & " verbunden).
+    Folgentitel und Jahr je nach Einstellung (NAMEN)."""
     folgen = list(ep) if isinstance(ep, (list, tuple)) else [ep]
     titel_liste = list(titel) if isinstance(titel, (list, tuple)) else [titel]
     nummer = f"S{staffel:02d}E{folgen[0]:02d}" + (f"-E{folgen[-1]:02d}" if len(folgen) > 1 else "")
-    return dateiname_sauber(f"{serienname} - {nummer} - {doppel_titel(titel_liste)}") + endung
+    tt = doppel_titel(titel_liste) if NAMEN["titel"] else ""
+    return dateiname_sauber(f"{serie_im_namen(serienname)} - {nummer}" + (f" - {tt}" if tt else "")) + endung
+
+
+def namens_vorschlaege(ordner, serienname, st):
+    """Passt alle Vorschläge einer geprüften Staffel an das aktuelle Namensschema an und schlägt für
+    passende Dateien, deren Name vom Schema abweicht, einen einheitlichen Namen vor (namens_vorschlag)."""
+    s, episoden = st["staffel"], st.get("titel") or {}
+    for e in st["dateien"]:
+        if e.get("korrigiert") or e.get("aussortiert") or e.get("geloescht"):
+            continue
+        if e.get("namens_vorschlag"):
+            e.update(vorschlag=None, namens_vorschlag=False)
+        if e["vorschlag"]:   # Korrektur oder Doppelfolge: nur den Namen neu bilden
+            folgen = e.get("doppel_vorschlag") or ([e["ist"]] if e["status"] == "falsch" else e["name_folgen"])
+            if folgen and all(f in episoden for f in folgen):
+                ziel = e["datei"].with_name(neuer_name(serienname, s, folgen, [episoden[f] for f in folgen],
+                                                       e["datei"].suffix))
+                e["vorschlag"] = relativ(ordner, ziel)
+            continue
+        folgen = e["name_folgen"]
+        if e["status"] != "ok" or not folgen or not all(f in episoden for f in folgen):
+            continue
+        ziel = e["datei"].with_name(neuer_name(serienname, s, folgen, [episoden[f] for f in folgen],
+                                               e["datei"].suffix))
+        if ziel.name.lower() == e["datei"].name.lower() or ziel.exists():
+            continue
+        e.update(vorschlag=relativ(ordner, ziel), namens_vorschlag=True)
 
 
 def doppel_titel(titel):
@@ -2660,11 +3049,27 @@ def umbenennen_ausfuehren(ordner, plan):
     if len(set(pfade)) != len(pfade):
         raise RuntimeError("Doppelte Ziele – zwei Dateien sollen denselben Namen bekommen.")
     quellen = {d.resolve() for d, _ in ziele}
+    blockierer = []
     for d, ziel in ziele:
         if not d.exists():
             raise RuntimeError(f"Datei fehlt: {relativ(ordner, d)}")
         if ziel.exists() and ziel.resolve() not in quellen:
-            raise RuntimeError(f"Zieldatei existiert schon: {relativ(ordner, ziel)}")
+            blockierer.append(ziel)
+    # Eine vorhandene Datei, die schon so heißt und nicht selbst umbenannt wird (z. B. eine ältere Sicherung
+    # derselben Folge), kommt nach _aussortiert – im selben Durchgang, also mit „Rückgängig“ umkehrbar.
+    belegt = set()
+    for b in blockierer:
+        rel = relativ(ordner, b)
+        while rel.startswith("../"):
+            rel = rel[3:]
+        ziel = ordner / AUSSORTIERT_ORDNER / rel
+        nr = 2
+        while ziel.exists() or ziel.as_posix().lower() in belegt:
+            ziel = ziel.with_name(f"{Path(rel).stem} ({nr}){Path(rel).suffix}")
+            nr += 1
+        belegt.add(ziel.as_posix().lower())
+        info(f"  {relativ(ordner, b)} heißt schon so – kommt nach {AUSSORTIERT_ORDNER}")
+        ziele.insert(0, (b, ziel))
     if not ziele:
         return []
     log_datei = ordner / LOG_NAME
@@ -2688,6 +3093,8 @@ def umbenennen_ausfuehren(ordner, plan):
             info(f"  {alt_rel} -> {neu_rel}")
             erledigt.append((alt_rel, neu_rel))
     leere_ordner_entfernen(ordner, [d.parent for d, _ in ziele])
+    if blockierer:
+        ignore_anlegen(ordner)
     return erledigt
 
 
@@ -2763,6 +3170,7 @@ def main():
     else:
         tmdb_id, serienname = tmdb.serie_suchen(args.serie or ordner.parent.name)
     episoden = tmdb.staffel(tmdb_id, staffel)
+    jahr_holen(tmdb, tmdb_id, serienname)
     info(f"Serie: {serienname} (TMDB {tmdb_id}), Staffel {staffel}: {len(episoden)} Folgen, "
          f"{len(dateien)} MKV-Dateien")
 

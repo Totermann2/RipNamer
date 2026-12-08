@@ -108,6 +108,7 @@
   .b-special { background: #1d3340; color: var(--akzent2); }
   .extras-info { margin: 4px 0 14px; padding: 8px 12px; border-left: 3px solid #c297ff; background: var(--panel2);
                  border-radius: 6px; font-size: 13px; line-height: 1.5; }
+  .ref-info { border-left-color: #f0883e; }
   .ws-zeile td { vertical-align: middle; }
   .ws-status { font-size: 12px; }
   .cache-zeile { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0;
@@ -260,6 +261,7 @@
 
     <div id="ergebnis" class="versteckt" style="margin-top:16px">
       <div class="zusammenfassung" id="zusammenfassung"></div>
+      <div id="ref-info" class="extras-info ref-info versteckt"></div>
       <div id="extras-info" class="extras-info versteckt"></div>
       <div class="sortierleiste">
         <label class="schalter" style="margin-right:auto"><input type="checkbox" id="extras-aus" onchange="extrasFiltern()">
@@ -283,6 +285,8 @@
       <div class="knopfleiste">
         <label class="schalter" data-i18n-title="inStaffelTitel">
           <input type="checkbox" id="instaffel" checked onchange="aktualisieren()"> <span data-i18n="inStaffel"></span></label>
+        <label class="schalter" data-i18n-title="nTitelTitel"><input type="checkbox" class="n-titel" checked onchange="namenAendern('titel', this.checked)"> <span data-i18n="nTitel"></span></label>
+        <label class="schalter" data-i18n-title="nJahrTitel"><input type="checkbox" class="n-jahr" onchange="namenAendern('jahr', this.checked)"> <span data-i18n="nJahr"></span></label>
         <span id="knopf-hinweis" class="leise"></span>
         <button id="rueck-knopf" onclick="rueckgaengig()" data-i18n="rueckgaengig">↶ Rückgängig</button>
         <button class="primaer" id="umbenennen-knopf" onclick="umbenennen()"></button>
@@ -344,7 +348,12 @@
       <div class="zusammenfassung" id="p-zusammenfassung"></div>
       <div class="sortierleiste">
         <label class="schalter"><input type="checkbox" id="p-alle" onchange="pZeichnen()"> <span data-i18n="pAuchPassende"></span></label>
-        <label class="schalter" style="margin-right:0"><input type="checkbox" id="p-titel" onchange="pZeichnen()"> <span data-i18n="pTitelZeigen"></span></label>
+        <label class="schalter"><input type="checkbox" id="p-titel" onchange="pZeichnen()"> <span data-i18n="pTitelZeigen"></span></label>
+      </div>
+      <div class="sortierleiste">
+        <label class="schalter" data-i18n-title="pNamenTitel"><input type="checkbox" id="p-namen" onchange="pNamenUmschalten(this.checked)"> <span data-i18n="pNamen"></span></label>
+        <label class="schalter" data-i18n-title="nTitelTitel"><input type="checkbox" class="n-titel" checked onchange="namenAendern('titel', this.checked)"> <span data-i18n="nTitel"></span></label>
+        <label class="schalter" style="margin-right:0" data-i18n-title="nJahrTitel"><input type="checkbox" class="n-jahr" onchange="namenAendern('jahr', this.checked)"> <span data-i18n="nJahr"></span></label>
       </div>
       <div id="p-liste"></div>
       <div id="p-aussortiert" class="hinweis versteckt" style="margin-top:14px"></div>
@@ -362,15 +371,33 @@
   <div class="seitenkopf">
     <div><h2 data-i18n="reiterBibliothek">Bibliothek</h2><div class="leise" data-i18n="bIntro"></div></div>
     <div class="zeile">
+      <button onclick="soOeffnen()" data-i18n="soKnopf" data-i18n-title="soKnopfTitel">📁 Serienordner benennen</button>
       <button onclick="bibDialog()" data-i18n="bWurzelPlus">+ Stammordner</button>
       <button onclick="bibLaden()" data-i18n="bNeuEinlesen">↻ Neu einlesen</button>
     </div>
   </div>
   <div class="zeile" style="margin-bottom:12px">
-    <input type="text" id="b-wurzel" placeholder="\\SERVER\Media\Shows" onkeydown="if(event.key==='Enter')bibWurzelTippen()">
-    <button onclick="bibWurzelTippen()" data-i18n="bHinzufuegen">Hinzufügen</button>
+    <input type="text" id="b-wurzel" data-i18n-ph="bWurzelPh" onkeydown="if(event.key==='Enter')bibWurzelTippen()">
+    <button onclick="bibWurzelTippen()" data-i18n="bHinzufuegen">Pfad übernehmen</button>
   </div>
   <div id="b-wurzeln" class="chips" style="margin-bottom:14px"></div>
+
+  <section class="karte versteckt" id="so-karte">
+    <div class="kopf"><h3 data-i18n="soTitel">Serienordner benennen</h3>
+      <button class="klein" onclick="$('so-karte').classList.add('versteckt')">✕</button></div>
+    <div class="leise" style="margin-bottom:10px" data-i18n="soText"></div>
+    <div class="sortierleiste">
+      <label class="schalter"><input type="checkbox" id="so-jahr" checked onchange="soLaden()"> <span data-i18n="soJahr"></span></label>
+      <label class="schalter"><input type="checkbox" id="so-id" checked onchange="soLaden()"> <span data-i18n="soId"></span></label>
+      <label class="schalter" style="margin-right:0"><input type="checkbox" id="so-alle" onchange="soZeichnen()"> <span data-i18n="soAlleZeigen"></span></label>
+    </div>
+    <div id="so-liste" class="leise"></div>
+    <div class="knopfleiste" style="margin-top:12px">
+      <span id="so-hinweis" class="leise"></span>
+      <button id="so-rueck" onclick="soRueckgaengig()" data-i18n="rueckgaengig">↶ Rückgängig</button>
+      <button id="so-los" class="primaer" onclick="soUmbenennen()" disabled></button>
+    </div>
+  </section>
 
   <section class="karte">
     <div class="kopf"><h3 data-i18n="bSerien">Serien</h3>
@@ -476,6 +503,8 @@ const TEXTE = {
       return b.grund === "aus" ? `📀 ${b.extras} mögliche Extras · ${grund}` : `📀 Von ${b.extras} möglichen Extras: ${teile.join(", ")}.<br>${grund}`;
     },
     spracheAdj: { en: "englische", de: "deutsche", fr: "französische", es: "spanische", it: "italienische", nl: "niederländische" },
+    blockiererAus: n => n === 1 ? "Eine vorhandene Datei hieß schon so und liegt jetzt in „_aussortiert“ (Rückgängig geht)."
+      : `${n} vorhandene Dateien hießen schon so und liegen jetzt in „_aussortiert“ (Rückgängig geht).`,
     uhrTitel: "Laufzeit des Scans", umbenanntIn: (n, sek) => `${n} Dateien umbenannt (${sek}).`, sortFolge: "Folge (aufsteigend)", sortDatei: "Datei / Ordner",
     sortGenauAb: "Genauigkeit (niedrigste zuerst)", sortGenauAuf: "Genauigkeit (höchste zuerst)", sortStatus: "Status (Prüfbedarf zuerst)",
     spDatei: "Datei", spFolge: "Folge", spGenau: "Genauigkeit", spStatus: "Status", spNeu: "Neuer Name",
@@ -485,12 +514,16 @@ const TEXTE = {
     bExtra: "→ Extras", bVonDir: " (von dir)", bGeaendert: "von dir geändert", bSicher: "sicher", bAusschluss: "per Ausschluss",
     bAusschlussTitel: "Keine Vergleichs-Untertitel für diese Folge – alle anderen passen", bUnsicher: "unsicher",
     bVorschlag: e => ` – Vorschlag ${e}`, bNichtErkannt: "nicht erkannt",
-    hinweisArt: { playall: "„Alle abspielen“-Titel", kurz: "zu kurz – Extra?", keine_untertitel: "keine Untertitel", fehler: "Fehler" },
+    hinweisArt: { playall: "„Alle abspielen“-Titel", kurz: "zu kurz – Extra?", keine_untertitel: "keine Untertitel", kein_treffer: "passt zu keiner Folge – Extra?", fehler: "Fehler" },
+    refVerworfen: (f, b, ersetzt) => `⚠ Falscher Vergleichs-Untertitel: ${f} enthielt in Wirklichkeit ${b} und wurde aussortiert. `
+      + (ersetzt ? "Ein anderer wurde geladen." : "Es gab keinen anderen – für diese Folge fehlt der Vergleich."),
+    refIdentisch: (f, ersetzt) => `⚠ Die Vergleichs-Untertitel ${f} waren identisch und wurden aussortiert. ${ersetzt ? "Andere wurden geladen." : "Es gab keine anderen."}`,
+    refUnklar: f => `⚠ Die Vergleichs-Untertitel ${f} sind fast gleich, einer davon ist vermutlich falsch. Schau dir diese Folgen besonders genau an.`,
     liegtRichtig: "✓ liegt schon richtig", inStaffel: "Folgen in den Staffelordner verschieben",
     inStaffelTitel: "Folgen aus CD1, CD2 … landen direkt im Staffelordner. Aus = sie bleiben im CD-Ordner.",
     doppelt: "Eine Folge ist doppelt vergeben (rot markiert).", rueckgaengig: "↶ Rückgängig",
     alleUmbenennen: "Alle umbenennen", alleUmbenennenN: (n, x) => `Alle umbenennen (${n}${x ? ` + ${x} Extras` : ""})`,
-    frageUmbenennen: (n, x) => `${n} Folgen umbenennen${x ? ` und ${x} Extras in den extras-Ordner verschieben` : ""}?\n\nDas lässt sich mit „Rückgängig“ wieder umkehren.`,
+    frageUmbenennen: (n, x) => `${n} Folgen umbenennen${x ? ` und ${x} Extras in den extras-Ordner verschieben` : ""}?\n\nHeißt eine vorhandene Datei schon so, kommt sie nach „_aussortiert“.\nDas lässt sich mit „Rückgängig“ wieder umkehren.`,
     umbenannt: n => `${n} Dateien umbenannt.`, frageRueck: "Letzte Umbenennung in diesem Ordner rückgängig machen?",
     zurueck: n => `${n} Dateien zurückbenannt.`, frageBeenden: "Oberfläche beenden?",
     beendet: "Beendet.", beendetText: "Du kannst dieses Fenster schließen.",
@@ -533,9 +566,20 @@ const TEXTE = {
     reiterPruefen: "Prüfen",
     reiterBibliothek: "Bibliothek",
     bIntro: "Alle Serien aus deinen Stammordnern – Ordner öffnen, prüfen oder umbenennen – und die Liste der fehlenden Folgen.",
-    bWurzelPlus: "+ Stammordner", bNeuEinlesen: "↻ Neu einlesen", bHinzufuegen: "Hinzufügen", bSerien: "Serien",
+    bWurzelPlus: "+ Stammordner", bNeuEinlesen: "↻ Neu einlesen", bHinzufuegen: "Pfad übernehmen", bWurzelPh: "Pfad eintippen, z. B. \\\\SERVER\\Media\\Shows – oder leer lassen und auf „Pfad übernehmen“ klicken zum Auswählen", bSerien: "Serien",
     bFilter: "Serie suchen …", bFehlend: "Fehlende Folgen", bErledigteZeigen: "Erledigte zeigen",
     bFehlendText: "Wird bei jeder Prüfung (Reiter „Prüfen“) automatisch aktualisiert. Hake ab, was du nachgerippt hast.",
+    soKnopf: "📁 Serienordner benennen", soKnopfTitel: "Serienordner so benennen, wie Jellyfin sie am sichersten erkennt: Name (Jahr) [tmdbid-123]",
+    soTitel: "Serienordner für Jellyfin benennen",
+    soText: "Mit Jahr und TMDB-ID im Ordnernamen findet Jellyfin jede Serie sicher wieder, auch nach einem Neuaufsetzen. Achtung: Jellyfin liest umbenannte Serien neu ein – dabei kann der „Gesehen“-Status verloren gehen. Vorgeschlagen werden nur Serien, die das Programm bei TMDB kennt; ⚠ = nur nach dem Ordnernamen erkannt, bitte kontrollieren.",
+    soJahr: "Jahr", soId: "TMDB-ID", soAlleZeigen: "Auch passende zeigen",
+    soKeine: "Keine Vorschläge. Öffne zuerst die Bibliothek, damit die Serien bei TMDB nachgeschlagen werden.",
+    soAllePassen: "Alle Serienordner heißen schon richtig.",
+    soAuto: "nur nach dem Ordnernamen erkannt – bitte kontrollieren", soBelegt: "gibt es schon", soPasst: "passt",
+    soLos: n => n ? `${n} Ordner umbenennen` : "Nichts ausgewählt",
+    soFrage: n => `${n} Serienordner umbenennen?\n\nJellyfin liest diese Serien danach neu ein (dabei kann der „Gesehen“-Status verloren gehen).\nMit „Rückgängig“ lässt sich das umkehren.`,
+    soFertig: n => `${n} Serienordner umbenannt.`, soFehler: (n, g) => `${n} nicht umbenannt: ${g}`,
+    soFrageRueck: "Letzte Umbenennung der Serienordner rückgängig machen?", soZurueck: n => `${n} Serienordner zurückbenannt.`,
     bKeineWurzel: "Noch kein Stammordner – oben deinen Medienordner eintragen (z. B. …\\Media). Unterordner wie „Shows“ und „Nicht Sortiert“ werden erkannt, „Filme“ wird vorerst übersprungen.",
     bLiest: "Lese Ordner …", bKeineSerien: "Keine Serienordner gefunden.",
     bSpSerie: "Serie", bSpInhalt: "Staffeln / Folgen", bSpPruefung: "Letzte Prüfung",
@@ -560,6 +604,10 @@ const TEXTE = {
     pFertig: s => `Fertig in ${s}`, pAbgebrochen: "Abgebrochen – Ergebnis bis hierher:",
     pGeprueft: "Dateien geprüft", pPassen: "passen", pFalsch: "falsche Folge", pUnsicher: "unsicher / nicht prüfbar", pFehlen: "Folgen fehlen",
     pTitelAbw: "Titel weicht ab",
+    nTitel: "Folgentitel im Namen", nTitelTitel: "„Scrubs - S01E01 - My First Day.mkv“ statt „Scrubs - S01E01.mkv“",
+    nJahr: "Jahr im Namen", nJahrTitel: "„Scrubs (2001) - S01E01 …“ – das Jahr der Erstausstrahlung hilft Jellyfin, die richtige Serie zu finden",
+    pNamen: "Alle Dateinamen vereinheitlichen", pNamenTitel: "Schlägt für jede passende Datei den einheitlichen Namen vor (Serie - S01E01 - Titel), alle angehakt",
+    pNamensVorschlag: "einheitlicher Name",
     pAuchPassende: "Auch passende Dateien zeigen", pTitelZeigen: "Hinweise zeigen (andere Titel, andere Zählung)",
     sZaehlung: "TMDB zählt anders", pZaehlung: "andere Zählung bei TMDB",
     pZaehlBestaetigt: e => `passt zu den Untertiteln für ${e} – diese Nummer kennt TMDB nicht`,
@@ -660,6 +708,8 @@ const TEXTE = {
       return b.grund === "aus" ? `📀 ${b.extras} possible extras · ${grund}` : `📀 Of ${b.extras} possible extras: ${teile.join(", ")}.<br>${grund}`;
     },
     spracheAdj: { en: "English", de: "German", fr: "French", es: "Spanish", it: "Italian", nl: "Dutch" },
+    blockiererAus: n => n === 1 ? "An existing file already had that name and was moved to “_aussortiert” (undo works)."
+      : `${n} existing files already had that name and were moved to “_aussortiert” (undo works).`,
     uhrTitel: "Scan time", umbenanntIn: (n, sek) => `${n} files renamed (${sek}).`, sortFolge: "Episode (ascending)", sortDatei: "File / folder",
     sortGenauAb: "Match (lowest first)", sortGenauAuf: "Match (highest first)", sortStatus: "Status (needs checking first)",
     spDatei: "File", spFolge: "Episode", spGenau: "Match", spStatus: "Status", spNeu: "New name",
@@ -669,12 +719,16 @@ const TEXTE = {
     bExtra: "→ Extras", bVonDir: " (by you)", bGeaendert: "changed by you", bSicher: "reliable", bAusschluss: "by elimination",
     bAusschlussTitel: "No reference subtitles for this episode – all others match", bUnsicher: "uncertain",
     bVorschlag: e => ` – suggestion ${e}`, bNichtErkannt: "not detected",
-    hinweisArt: { playall: "“play all” title", kurz: "too short – extra?", keine_untertitel: "no subtitles", fehler: "error" },
+    hinweisArt: { playall: "“play all” title", kurz: "too short – extra?", keine_untertitel: "no subtitles", kein_treffer: "matches no episode – extra?", fehler: "error" },
+    refVerworfen: (f, b, ersetzt) => `⚠ Wrong reference subtitle: ${f} actually contained ${b} and was discarded. `
+      + (ersetzt ? "Another one was downloaded." : "No other one was found – this episode has no reference."),
+    refIdentisch: (f, ersetzt) => `⚠ The reference subtitles ${f} were identical and were discarded. ${ersetzt ? "Others were downloaded." : "No others were found."}`,
+    refUnklar: f => `⚠ The reference subtitles ${f} are almost identical, one of them is probably wrong. Check these episodes carefully.`,
     liegtRichtig: "✓ already in place", inStaffel: "Move episodes into the season folder",
     inStaffelTitel: "Episodes from CD1, CD2 … go straight into the season folder. Off = they stay in their CD folder.",
     doppelt: "An episode is assigned twice (marked red).", rueckgaengig: "↶ Undo",
     alleUmbenennen: "Rename all", alleUmbenennenN: (n, x) => `Rename all (${n}${x ? ` + ${x} extras` : ""})`,
-    frageUmbenennen: (n, x) => `Rename ${n} episodes${x ? ` and move ${x} extras into the extras folder` : ""}?\n\nThis can be reverted with “Undo”.`,
+    frageUmbenennen: (n, x) => `Rename ${n} episodes${x ? ` and move ${x} extras into the extras folder` : ""}?\n\nIf a file with that name already exists, it is moved to “_aussortiert”.\nThis can be reverted with “Undo”.`,
     umbenannt: n => `${n} files renamed.`, frageRueck: "Undo the last renaming in this folder?",
     zurueck: n => `${n} files renamed back.`, frageBeenden: "Quit the app?",
     beendet: "Stopped.", beendetText: "You can close this window.",
@@ -713,9 +767,20 @@ const TEXTE = {
     reiterPruefen: "Check",
     reiterBibliothek: "Library",
     bIntro: "All series from your library folders – open, check or rename them – and the list of missing episodes.",
-    bWurzelPlus: "+ Library folder", bNeuEinlesen: "↻ Rescan", bHinzufuegen: "Add", bSerien: "Series",
+    bWurzelPlus: "+ Library folder", bNeuEinlesen: "↻ Rescan", bHinzufuegen: "Use path", bWurzelPh: "Type a path, e.g. \\\\SERVER\\Media\\Shows – or leave empty and click “Use path” to browse", bSerien: "Series",
     bFilter: "Find series …", bFehlend: "Missing episodes", bErledigteZeigen: "Show done",
     bFehlendText: "Updated automatically by every check (“Check” tab). Tick what you have ripped again.",
+    soKnopf: "📁 Name series folders", soKnopfTitel: "Name series folders the way Jellyfin recognises them most reliably: Name (Year) [tmdbid-123]",
+    soTitel: "Name series folders for Jellyfin",
+    soText: "With year and TMDB ID in the folder name Jellyfin always finds the right series, even after a reinstall. Note: Jellyfin re-reads renamed series – watched status may be lost. Only series the app knows on TMDB are suggested; ⚠ = recognised from the folder name only, please check.",
+    soJahr: "Year", soId: "TMDB ID", soAlleZeigen: "Also show matching ones",
+    soKeine: "No suggestions. Open the library first so the series are looked up on TMDB.",
+    soAllePassen: "All series folders already have the right name.",
+    soAuto: "recognised from the folder name only – please check", soBelegt: "already exists", soPasst: "matches",
+    soLos: n => n ? `Rename ${n} folders` : "Nothing selected",
+    soFrage: n => `Rename ${n} series folders?\n\nJellyfin will re-read these series (watched status may be lost).\n“Undo” reverts it.`,
+    soFertig: n => `${n} series folders renamed.`, soFehler: (n, g) => `${n} not renamed: ${g}`,
+    soFrageRueck: "Undo the last renaming of series folders?", soZurueck: n => `${n} series folders renamed back.`,
     bKeineWurzel: "No library folder yet – enter the folder that holds your series above (e.g. …\\Media\\Shows). You can add several.",
     bLiest: "Reading folders …", bKeineSerien: "No series folders found.",
     bSpSerie: "Series", bSpInhalt: "Seasons / episodes", bSpPruefung: "Last check",
@@ -740,6 +805,10 @@ const TEXTE = {
     pFertig: s => `Done in ${s}`, pAbgebrochen: "Cancelled – results so far:",
     pGeprueft: "files checked", pPassen: "match", pFalsch: "wrong episode", pUnsicher: "uncertain / not checkable", pFehlen: "episodes missing",
     pTitelAbw: "title differs",
+    nTitel: "Episode title in name", nTitelTitel: "“Scrubs - S01E01 - My First Day.mkv” instead of “Scrubs - S01E01.mkv”",
+    nJahr: "Year in name", nJahrTitel: "“Scrubs (2001) - S01E01 …” – the year of the first broadcast helps Jellyfin find the right series",
+    pNamen: "Make all file names consistent", pNamenTitel: "Suggests the consistent name (Series - S01E01 - Title) for every matching file, all ticked",
+    pNamensVorschlag: "consistent name",
     pAuchPassende: "Also show matching files", pTitelZeigen: "Show notes (other titles, other numbering)",
     sZaehlung: "TMDB numbers differently", pZaehlung: "different numbering on TMDB",
     pZaehlBestaetigt: e => `matches the subtitles for ${e} – TMDB doesn't know this number`,
@@ -780,7 +849,7 @@ const TEXTE = {
     pRefs: (r, n) => `reference subtitles ${r}/${n}`,
   },
 };
-const VERSION = "1.9";   // muss zu VERSION in series_renamer.py passen
+const VERSION = "1.10";   // muss zu VERSION in series_renamer.py passen
 let SPRACHE = "de";
 try { SPRACHE = localStorage.getItem("sprache") || "de"; } catch (e) {}   // Standard: Deutsch
 function t(schluessel, ...args) {
@@ -1068,6 +1137,28 @@ function extrasNummern() {       // gleiche Nummerierung wie beim Umbenennen im 
     .filter(d => S.wahl[d] === "extras" && !d.toLowerCase().startsWith("extras/")).sort(natuerlich);
   S.extrasNr = {}; neu.forEach((d, i) => S.extrasNr[d] = (S.extrasStart || 1) + i);
 }
+function nameMitSchema(nummer, titel) {   // wie neuer_name() im Python-Kern
+  const n = S.namen || { titel: true, jahr: false };
+  const serie = n.jahr && S.serie.jahr && !/\(\d{4}\)\s*$/.test(S.serie.name) ? `${S.serie.name} (${S.serie.jahr})` : S.serie.name;
+  return `${serie} - ${nummer}` + (n.titel && titel ? ` - ${titel}` : "");
+}
+function namenZeigen() {
+  const n = S.namen || { titel: true, jahr: false };
+  document.querySelectorAll(".n-titel").forEach(el => el.checked = n.titel);
+  document.querySelectorAll(".n-jahr").forEach(el => el.checked = n.jahr);
+}
+async function namenAendern(was, an) {
+  try {
+    const r = await api("/api/namen", { [was]: an });
+    S.namen = r.namen; namenZeigen();
+    if (S.ergebnisse && S.ergebnisse.length) aktualisieren();
+    if (r.pruef) { PR.bericht = r.pruef; pNamenUmschalten($("p-namen").checked); }
+  } catch (e) { toast(e.message, true); }
+}
+function pNamenUmschalten(an) {
+  pZeilen().forEach(e => { if (e.namens_vorschlag && !e.korrigiert) PR.wahl[e.datei] = an; });
+  if (PR.bericht) pZeichnen();
+}
 function zielPfad(datei, wahl) {
   const teile = datei.split("/"), name = teile.pop();
   if (wahl === "extras") {
@@ -1080,12 +1171,12 @@ function zielPfad(datei, wahl) {
   const sp = wahlSpecial(wahl);
   if (sp != null) {
     const e = S.ergebnisse.find(x => x.datei === datei), tt = e && e.special && e.special.nr === sp ? e.special.titel : `Special ${sp}`;
-    return (S.specialsOrdner ? S.specialsOrdner + "/" : "") + sauber(`${S.serie.name} - S00${ep2(sp)} - ${tt}`) + endung;
+    return (S.specialsOrdner ? S.specialsOrdner + "/" : "") + sauber(nameMitSchema(`S00${ep2(sp)}`, tt)) + endung;
   }
   const folgen = wahlFolgen(wahl); if (!folgen.length || folgen.some(x => !S.folgen[x])) return "";
   const nummer = st2(S.staffel) + ep2(folgen[0]) + (folgen.length > 1 ? "-" + ep2(folgen[folgen.length - 1]) : "");
   const titel = [...new Set(folgen.map(x => S.folgen[x].titel))].join(" & ");
-  const neu = sauber(`${S.serie.name} - ${nummer} - ${titel}`) + endung;
+  const neu = sauber(nameMitSchema(nummer, titel)) + endung;
   return $("instaffel").checked ? neu : [...teile, neu].join("/");
 }
 function zeigeErgebnis(liste) {
@@ -1099,6 +1190,12 @@ function zeigeErgebnis(liste) {
 }
 function extrasInfoZeichnen() {
   const b = S.scanStatus && S.scanStatus.specials_bericht, el = $("extras-info");
+  const rh = (b && b.ref_hinweise) || [], ri = $("ref-info"), liste = fl => fl.map(ep2).join(", ");
+  ri.classList.toggle("versteckt", !rh.length);
+  ri.innerHTML = rh.map(h => h.art === "verworfen" && h.gleich_wie == null
+    ? t("refIdentisch", liste(h.folgen), h.ersetzt.length > 0)
+    : h.art === "verworfen" ? t("refVerworfen", liste(h.folgen), ep2(h.gleich_wie), h.ersetzt.length === h.folgen.length)
+    : t("refUnklar", liste(h.folgen))).join("<br>");
   const zeigen = !!b && b.extras > 0;
   el.classList.toggle("versteckt", !zeigen);
   if (zeigen) el.innerHTML = t("exInfo", b, (t("spracheAdj") || {})[b.sprache] || b.sprache);
@@ -1226,7 +1323,8 @@ async function umbenennen() {
     S.extrasStart = r.extras_start || S.extrasStart;
     S.schritte = (S.schritte || []).filter(x => x.key !== "umbenennen").concat([{ key: "umbenennen", dauer: r.dauer, laeuft: false }]);
     uhrZeichnen();
-    toast(t("umbenanntIn", r.anzahl, sekText(r.dauer))); neueNamenUebernehmen(r.ergebnisse);
+    toast(t("umbenanntIn", r.anzahl, sekText(r.dauer)) + (r.aussortiert ? " " + t("blockiererAus", r.aussortiert) : ""));
+    neueNamenUebernehmen(r.ergebnisse);
   } catch (e) { toast(e.message, true); }
 }
 async function rueckgaengig() {
@@ -1539,7 +1637,7 @@ function pBerichtZeigen(b, wahlNeu) {
     PR.wahl = {}; PR.weg = {};
     pZeilen().forEach(e => {
       if (e.korrigiert || e.aussortiert || e.ausnahme) return;
-      if (e.vorschlag) PR.wahl[e.datei] = true;
+      if (e.vorschlag) PR.wahl[e.datei] = !e.namens_vorschlag || $("p-namen").checked;
       else if (e.inhalt_schon_da && e.status === "falsch") PR.weg[e.datei] = true;
     });
   }
@@ -1576,6 +1674,7 @@ function pNotizen(e) {
   if (e.inhalt_schon_da) n.push(t("pSchonDa", esc(e.inhalt_schon_da.split("/").pop())));
   if (e.doppelt_mit && e.doppelt_mit.length) n.push(t("pDoppeltMit", esc(e.doppelt_mit.map(d => d.split("/").pop()).join(", "))));
   if (e.doppel_vorschlag) n.push(t("pDoppelVorschlag", epListe(e.doppel_vorschlag)));
+  else if (e.namens_vorschlag && $("p-namen").checked) n.push(t("pNamensVorschlag"));
   else if (e.laenge) n.push(t(e.laenge === "lang" ? "pLang" : "pKurz"));
   if (e.titel_abweichung && $("p-titel").checked) n.push(t("pTitelTmdb", esc(e.name_titel.join(" / "))));
   return n.length ? `<div class="notiz warn">${n.join(" · ")}</div>` : "";
@@ -1615,7 +1714,9 @@ function pZeichnen() {
   let html = b.abgebrochen ? `<div class="hinweis warn">${t("pAbgebrochen")}</div>` : "";
   if (!nFalsch && !nRest && !nFehlt && !b.staffeln.some(st => st.fehler)) html += `<div class="alles-gut">${t("pAllesGut")}</div>`;
   b.staffeln.forEach(st => {
-    const sichtbar = st.dateien.filter(e => alle || (!passt(e)) || e.korrigiert || (e.vorschlag && !e.aussortiert)
+    const namen = $("p-namen").checked;
+    const sichtbar = st.dateien.filter(e => alle || (!passt(e)) || e.korrigiert
+                                         || (e.vorschlag && !e.aussortiert && (!e.namens_vorschlag || namen))
                                          || (titel && (e.titel_abweichung || e.status === "zaehlung")));
     if (!sichtbar.length && !st.fehlend.length && !st.fehler) return;
     const ok = st.dateien.filter(passt).length;
@@ -1673,7 +1774,8 @@ async function pLoeschen() {
     pBerichtZeigen(r.bericht);
   } catch (e) { toast(e.message, true); }
 }
-const pAuswahlKorr = () => pZeilen().filter(e => e.vorschlag && !e.korrigiert && !e.aussortiert && PR.wahl[e.datei]);
+const pAuswahlKorr = () => pZeilen().filter(e => e.vorschlag && !e.korrigiert && !e.aussortiert && PR.wahl[e.datei]
+                                                && (!e.namens_vorschlag || $("p-namen").checked));
 const pAuswahlWeg = () => pZeilen().filter(e => !e.vorschlag && !e.korrigiert && !e.aussortiert && !e.ausnahme && PR.weg[e.datei]);
 function pKnoepfe() {
   const ausgewaehlt = pAuswahlKorr(), weg = pAuswahlWeg();
@@ -1743,6 +1845,49 @@ function pSpracheNeu() {
 const BIB = { daten: null, offen: new Set(), fehlend: [], tmdb: {} };
 const datumKurz = d => { if (!d) return ""; const [j, m, t2] = d.slice(0, 10).split("-"); return SPRACHE === "de" ? `${t2}.${m}.${j}` : d.slice(0, 10); };
 
+// ---- Serienordner benennen ----
+const SO = { liste: [], wahl: {} };
+function soOeffnen() { $("so-karte").classList.remove("versteckt"); soLaden(); }
+async function soLaden() {
+  if (!BIB.daten) await bibLaden();
+  const pfade = ((BIB.daten && BIB.daten.serien) || []).filter(s => s.staffeln.some(x => !x.unsortiert)).map(s => s.pfad);
+  try {
+    const r = await api("/api/serienordner_vorschau", { pfade, jahr: $("so-jahr").checked, id: $("so-id").checked });
+    SO.liste = r.liste; SO.wahl = {};
+    SO.liste.forEach(x => SO.wahl[x.pfad] = !x.gleich && !x.belegt && !x.automatisch);
+    $("so-rueck").disabled = !r.rueckgaengig;
+    soZeichnen();
+  } catch (e) { toast(e.message, true); }
+}
+function soZeichnen() {
+  const alle = $("so-alle").checked;
+  const zeilen = SO.liste.filter(x => alle || !x.gleich);
+  $("so-liste").innerHTML = !SO.liste.length ? t("soKeine") : !zeilen.length ? `<span style="color:var(--ok)">✓ ${t("soAllePassen")}</span>`
+    : `<table><tbody>` + zeilen.map(x => {
+      const i = SO.liste.indexOf(x);
+      const status = x.gleich ? `<span class="badge b-OK">${t("soPasst")}</span>` : x.belegt ? `<span class="badge b-falsch">${t("soBelegt")}</span>`
+        : `<input type="checkbox" ${SO.wahl[x.pfad] ? "checked" : ""} onchange="SO.wahl[SO.liste[${i}].pfad]=this.checked;soKnopf()">`;
+      return `<tr><td style="width:30px">${status}</td>
+        <td><span class="leise">${esc(x.alt)}</span><br>→ <b>${esc(x.neu)}</b>
+        ${x.automatisch ? `<div class="notiz warn">⚠ ${t("soAuto")}</div>` : ""}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+  soKnopf();
+}
+const soAuswahl = () => SO.liste.filter(x => SO.wahl[x.pfad] && !x.gleich && !x.belegt);
+function soKnopf() { const n = soAuswahl().length; $("so-los").disabled = !n; $("so-los").textContent = t("soLos", n); }
+async function soUmbenennen() {
+  const liste = soAuswahl(); if (!liste.length || !confirm(t("soFrage", liste.length))) return;
+  try {
+    const r = await api("/api/serienordner_umbenennen", { liste: liste.map(x => ({ pfad: x.pfad, neu: x.neu })) });
+    toast(t("soFertig", r.anzahl) + (r.fehler.length ? " " + t("soFehler", r.fehler.length, r.fehler.map(f => f.pfad.split(/[\\/]/).pop() + ": " + f.grund).join("; ")) : ""), r.fehler.length > 0);
+    BIB.daten = null; await bibLaden(); soLaden();
+  } catch (e) { toast(e.message, true); }
+}
+async function soRueckgaengig() {
+  if (!confirm(t("soFrageRueck"))) return;
+  try { const r = await api("/api/serienordner_rueckgaengig", {}); toast(t("soZurueck", r.anzahl)); BIB.daten = null; await bibLaden(); soLaden(); }
+  catch (e) { toast(e.message, true); }
+}
 async function bibLaden() {
   if (!BIB.daten) $("b-serien").innerHTML = `<span class="leise">${t("bLiest")}</span>`;
   try { BIB.daten = await api("/api/bibliothek"); } catch (e) { toast(e.message, true); return; }
@@ -1752,7 +1897,7 @@ async function bibWurzel(pfad, entfernen) {
   try { await api("/api/bibliothek_wurzel", { pfad, entfernen }); $("b-wurzel").value = ""; bibLaden(); }
   catch (e) { toast(e.message, true); }
 }
-function bibWurzelTippen() { const p = $("b-wurzel").value.trim(); if (p) bibWurzel(p, false); }
+function bibWurzelTippen() { const p = $("b-wurzel").value.trim(); if (p) bibWurzel(p, false); else bibDialog(); }
 async function bibDialog() {
   toast(t("dialogOffen"));
   try { const r = await api("/api/bibliothek_dialog", {}); if (!r.abgebrochen) bibLaden(); } catch (e) { toast(e.message, true); }
@@ -1906,6 +2051,7 @@ async function beenden() {
   kontingent(); setInterval(kontingent, 15000);
   try {
     const st = await api("/api/start");
+    if (st.namen) { S.namen = st.namen; namenZeigen(); }
     if (st.version !== VERSION) {   // Oberfläche neu, Programm im schwarzen Fenster noch alt
       const w = document.createElement("div"); w.className = "warnleiste"; w.style.margin = "14px 24px 0";
       w.textContent = t("neustartNoetig", st.version || "?", VERSION);
