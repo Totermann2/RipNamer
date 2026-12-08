@@ -1000,7 +1000,19 @@ def _mit_fortschritt(befehl, datei, prozent_aus_zeile, vorne=""):
     return proc.returncode, "".join(ausgabe[-200:]), "".join(fehler)
 
 
-def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
+def sup_anhaengen(vorne, hinten):
+    """Zwei .sup-Stücke zusammenfügen; was hinten zeitlich schon vorne enthalten ist, fällt weg."""
+    def segmente(daten):
+        pos = 0
+        while pos + 13 <= len(daten) and daten[pos:pos + 2] == b"PG":
+            laenge = 13 + struct.unpack(">H", daten[pos + 11:pos + 13])[0]
+            yield struct.unpack(">I", daten[pos + 2:pos + 6])[0], daten[pos:pos + laenge]
+            pos += laenge
+    letzte = max((pts for pts, _ in segmente(vorne)), default=-1)
+    return vorne + b"".join(seg for pts, seg in segmente(hinten) if pts > letzte)
+
+
+def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None, ab_sekunden=0):
     """Liest die PGS-Spur 'spur_nummer' (Matroska-Tracknummer) über den Index und gibt sie als .sup-Bytes
     zurück – oder None, wenn das nicht geht (dann normaler Weg)."""
     import zlib
@@ -1138,6 +1150,8 @@ def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
             ms = zeit * skala / 1e6
             if bis_sekunden is not None and ms > bis_sekunden * 1000:
                 break
+            if ms < ab_sekunden * 1000:
+                continue
             if cluster not in cluster_daten:   # Datenanfang des Clusters
                 f.seek(segment_start + cluster)
                 if _ebml_vint(f, True) != 0x1F43B675:
@@ -1180,17 +1194,43 @@ def pgs_ueber_cues(datei, spur_nummer, bis_sekunden=None):
         return bytes(aus)
 
 
+_KENNUNG = {}   # (pfad, größe, mtime) -> Kennung des Inhalts (für den Zwischenspeicher)
+
+
+def datei_kennung(datei):
+    """Kennung einer Datei, die Umbenennen und Verschieben übersteht: Größe + Änderungszeit + Prüfsumme der
+    ersten 64 KB (darin steht bei MKV u. a. die eindeutige Segment-ID). So muss eine Folge nach dem
+    Umbenennen (z. B. beim Prüfen) nicht noch einmal gelesen werden."""
+    st = Path(datei).stat()
+    schluessel = (str(Path(datei).resolve()), st.st_size, int(st.st_mtime))
+    if schluessel not in _KENNUNG:
+        with open(datei, "rb") as f:
+            kopf = hashlib.sha1(f.read(65536)).hexdigest()[:16]
+        _KENNUNG[schluessel] = f"{st.st_size}|{int(st.st_mtime)}|{kopf}"
+    return _KENNUNG[schluessel]
+
+
 def ocr_cache_pfade(datei, sprache, schnell_minuten):
     """Zwischenspeicher für eine Datei: ganzer Text, Anfang (Schnell-Modus), fertige .srt."""
-    st = Path(datei).stat()
-    # voller Pfad: gleichnamige Dateien in CD1 und CD2 (title_t00.mkv) dürfen sich nicht vermischen
-    basis = f"{Path(datei).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4"
     ocr = CACHE_ORDNER / "ocr"
-    # Englisch ohne Zusatz (alte Zwischenspeicher bleiben gültig), andere Sprachen mit Sprachkürzel
+    # Englisch ohne Zusatz, andere Sprachen mit Sprachkürzel
     sp = "" if sprache == "en" else f"|{sprache}"
-    return (ocr / (hashlib.sha1((basis + "|voll" + sp).encode()).hexdigest() + ".txt"),
-            ocr / (hashlib.sha1((basis + f"|teil{schnell_minuten}" + sp).encode()).hexdigest() + ".txt"),
-            ocr / (hashlib.sha1((basis + f"|srt|{sprache}").encode()).hexdigest() + ".srt"))
+    teile = ("|voll" + sp, f"|teil{schnell_minuten}" + sp, f"|srt|{sprache}")
+    endungen = (".txt", ".txt", ".srt")
+    basis = f"{datei_kennung(datei)}|v5"
+    neu = tuple(ocr / (hashlib.sha1((basis + t).encode()).hexdigest() + e) for t, e in zip(teile, endungen))
+    # alte Zwischenspeicher (bis 1.11: nach Pfad) einmalig übernehmen
+    st = Path(datei).stat()
+    alt_basis = f"{Path(datei).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4"
+    for t, e, n in zip(teile, endungen, neu):
+        if not n.exists():
+            a = ocr / (hashlib.sha1((alt_basis + t).encode()).hexdigest() + e)
+            if a.exists():
+                try:
+                    a.replace(n)
+                except OSError:
+                    pass
+    return neu
 
 
 def texte_vergleichen(cfg, datei, tmdb_id, staffel, ep, sprache=None):
@@ -1213,6 +1253,9 @@ def texte_vergleichen(cfg, datei, tmdb_id, staffel, ep, sprache=None):
             "sprache": sprache}
 
 
+_MKV_INFO = {}   # (pfad, größe, mtime) -> Ausgabe von mkvmerge -J
+
+
 class MkvLeser:
     def __init__(self, cfg):
         ordner = cfg.get("allgemein", "mkvtoolnix_ordner", fallback="")
@@ -1233,6 +1276,10 @@ class MkvLeser:
             f"schnell_minuten={self.schnell_minuten}")
 
     def untersuchen(self, datei):
+        st = Path(datei).stat()
+        schluessel = (str(Path(datei).resolve()), st.st_size, int(st.st_mtime))
+        if schluessel in _MKV_INFO:   # mkvmerge pro Datei nur einmal fragen (kostet übers Netzwerk Sekunden)
+            return _MKV_INFO[schluessel]
         r = subprocess.run([self.mkvmerge, "-J", str(datei)], capture_output=True,
                            text=True, encoding="utf-8", errors="ignore")
         if r.returncode not in (0, 1):
@@ -1246,6 +1293,7 @@ class MkvLeser:
                 f"lang={p.get('language')}/{p.get('language_ietf')} name={p.get('track_name')} "
                 f"forced={p.get('forced_track')} default={p.get('default_track')}"
                 + (f" entries={p.get('tag_number_of_frames')}" if t.get("type") == "subtitles" else ""))
+        _MKV_INFO[schluessel] = meta
         return meta
 
     @staticmethod
@@ -1278,9 +1326,10 @@ class MkvLeser:
 
     # ---- Untertitelspur holen ----------------------------------------------
 
-    def _spur_holen(self, datei, spur, meta, tmp, minuten=None):
+    def _spur_holen(self, datei, spur, meta, tmp, minuten=None, ab_minuten=0):
         """Holt die Untertitelspur als Datei (.sup / .sub+.idx / .srt).
-        minuten=None: ganze Datei mit mkvextract. Sonst: ffmpeg liest nur die ersten Minuten."""
+        minuten=None: ganze Datei mit mkvextract. Sonst: ffmpeg liest nur bis Minute 'minuten'
+        (ab Minute 'ab_minuten' – nur für PGS, zum Weiterlesen ohne den Anfang noch einmal zu holen)."""
         codec = spur["properties"]["codec_id"]
         endung = {"S_HDMV/PGS": ".sup", "S_VOBSUB": ".sub"}.get(codec, ".srt")
         ziel = Path(tmp) / (("teil" if minuten else "spur") + endung)
@@ -1289,14 +1338,15 @@ class MkvLeser:
         if codec == "S_HDMV/PGS" and spur["properties"].get("number"):
             # schneller Weg: nur die Untertitel über den Index lesen statt Minuten/GB an Video
             try:
-                sup = pgs_ueber_cues(datei, spur["properties"]["number"], minuten * 60 if minuten else None)
+                sup = pgs_ueber_cues(datei, spur["properties"]["number"], minuten * 60 if minuten else None,
+                                     ab_sekunden=ab_minuten * 60 if minuten else 0)
             except Exception as e:
                 log(f"  index read failed ({e}) – using ffmpeg/mkvextract")
                 sup = None
             if sup:
                 ziel.write_bytes(sup)
                 log(f"  read via index: {len(sup)} B in {time.time() - t0:.1f} s"
-                    + (f" (first {minuten:g} min)" if minuten else ""))
+                    + (f" (min {ab_minuten:g}–{minuten:g})" if minuten else ""))
                 return ziel, codec
             log("  no usable index – using ffmpeg/mkvextract")
         if minuten:
@@ -1304,13 +1354,15 @@ class MkvLeser:
             subs = [t["id"] for t in meta.get("tracks", []) if t.get("type") == "subtitles"]
             n = subs.index(spur["id"])
             zwischen = Path(tmp) / "teil.mkv"
-            sek = minuten * 60
+            sek = (minuten - ab_minuten) * 60
+            # ab_minuten: springt über den Index des Videos (schnell) und behält die echten Zeitstempel
+            start = ["-ss", str(int(ab_minuten * 60)), "-copyts"] if ab_minuten else []
 
             def ffmpeg_prozent(zeile):
                 m = re.match(r"out_time_(?:us|ms)=(\d+)", zeile)
                 return int(m.group(1)) / 1e6 / sek * 100 if m else None
             rc, _, fehler = _mit_fortschritt(
-                [self.ffmpeg, "-v", "error", "-y", "-nostats", "-progress", "pipe:1", "-t", str(int(sek)),
+                [self.ffmpeg, "-v", "error", "-y", "-nostats", "-progress", "pipe:1", *start, "-t", str(int(sek)),
                  "-i", str(datei), "-map", f"0:s:{n}", "-c", "copy", str(zwischen)],
                 datei, ffmpeg_prozent, vorne=f"{minuten:g} min: ")
             log(f"  ffmpeg ({minuten} min): rc={rc}, {time.time() - t0:.1f} s"
@@ -1420,9 +1472,16 @@ class MkvLeser:
             schritte = [SCHNELL_ERSTER_SCHRITT, self.schnell_minuten] \
                 if self.schnell_minuten > SCHNELL_ERSTER_SCHRITT * 1.5 else [self.schnell_minuten]
             try:
+                bisher, ab = b"", 0   # PGS: schon gelesener Anfang – beim nächsten Schritt nur weiterlesen
                 for minuten in schritte:
                     with tempfile.TemporaryDirectory() as tmp:
-                        ziel, _ = self._spur_holen(datei, spur, meta, tmp, minuten=minuten)
+                        weiter = codec == "S_HDMV/PGS" and ab > 0
+                        ziel, _ = self._spur_holen(datei, spur, meta, tmp, minuten=minuten,
+                                                   ab_minuten=ab if weiter else 0)
+                        if codec == "S_HDMV/PGS":
+                            bisher = sup_anhaengen(bisher, ziel.read_bytes()) if weiter else ziel.read_bytes()
+                            ziel.write_bytes(bisher)
+                            ab = minuten
                         text, quelle, anzahl, _ = self._text_aus_spur(ziel, codec, datei.stem + "_teil")
                     ok, grund = ist_eindeutig(text) if ist_eindeutig else (True, "")
                     log(f"  stage 1 ({minuten:g} min): {anzahl} subtitles, {len(text)} characters, clear={ok} {grund}")

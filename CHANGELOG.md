@@ -7,6 +7,10 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
 ## 1.12 – unreleased
 
 ### Changed
+- **Faster, same accuracy**:
+  - The cache of recognised subtitles now survives renaming and moving: it is keyed by the file content (size, date, first 64 KB) instead of the path. Checking a series right after renaming it no longer reads everything again. Existing cache entries are taken over automatically.
+  - Quick mode continues reading after the first 3 minutes instead of starting from the beginning again (Blu-ray subtitles).
+  - `mkvmerge` is asked only once per file and run.
 - **Start file renamed**: `start.bat` is now `RipNamer.bat`, the program core `series_renamer.py` is now `ripnamer.py` (command line: `python ripnamer.py …`). The old project name no longer appears anywhere. When updating an existing folder you can delete the old `start.bat` and `series_renamer.py`.
 
 ## 1.11 – unreleased

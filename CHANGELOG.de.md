@@ -7,6 +7,10 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 ## 1.12 – noch nicht veröffentlicht
 
 ### Geändert
+- **Schneller bei gleicher Genauigkeit**:
+  - Der Zwischenspeicher der erkannten Untertitel übersteht jetzt Umbenennen und Verschieben: Er richtet sich nach dem Dateiinhalt (Größe, Datum, erste 64 KB) statt nach dem Pfad. Eine Serie direkt nach dem Umbenennen zu prüfen, liest also nicht mehr alles neu. Vorhandene Einträge werden automatisch übernommen.
+  - Der Schnell-Modus liest nach den ersten 3 Minuten weiter, statt wieder von vorn anzufangen (Blu-ray-Untertitel).
+  - `mkvmerge` wird pro Datei und Durchgang nur einmal gefragt.
 - **Startdatei umbenannt**: `start.bat` heißt jetzt `RipNamer.bat`, der Programmkern `series_renamer.py` heißt jetzt `ripnamer.py` (Kommandozeile: `python ripnamer.py …`). Der alte Projektname taucht nirgends mehr auf. Beim Aktualisieren eines bestehenden Ordners kannst du die alte `start.bat` und `series_renamer.py` löschen.
 
 ## 1.11 – noch nicht veröffentlicht
