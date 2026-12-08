@@ -40,7 +40,7 @@ jobs:
       - name: Version
         shell: pwsh
         run: |
-          $v = python -c "import re;print(re.search(r'VERSION = \"([^\"]+)\"', open('ripnamer.py', encoding='utf-8').read()).group(1))"
+          $v = (Select-String -Path ripnamer.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "RipNamer $v"
 
