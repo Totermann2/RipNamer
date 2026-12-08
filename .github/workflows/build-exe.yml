@@ -112,7 +112,8 @@ jobs:
             $x = $setup | Where-Object { $_.name -eq $n }
             if (-not $x.ok) { throw "$n not found in the package" }
           }
-          Remove-Item pkg/RipNamer/data -Recurse -Force -ErrorAction SilentlyContinue
+          Get-Process RipNamer -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 5
 
       - name: Source code of the bundled GPL/LGPL programs
         shell: pwsh
@@ -134,6 +135,10 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
+          Get-Process RipNamer -ErrorAction SilentlyContinue | Stop-Process -Force
+          for ($i = 0; $i -lt 10 -and (Test-Path pkg/RipNamer/data); $i++) {
+            Remove-Item pkg/RipNamer/data -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2
+          }
           $name = "RipNamer-v$env:VERSION-windows"
           Compress-Archive -Path pkg/RipNamer -DestinationPath "$name.zip"
           "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
