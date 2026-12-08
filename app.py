@@ -366,21 +366,30 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
     su.jahr_holen(Z.tmdb_noetig(), tmdb_id, serienname)
     fortschritt(0, 0, "", L("Lade Vergleichs-Untertitel …", "Loading reference subtitles …"))
     phase("untertitel")
-    # Untertitel in der eingestellten Sprache nur Einblendungen (Ort/Uhrzeit)? -> andere Sprache nehmen
-    cfg, sprache_hinweis = su.sprache_waehlen(Z.cfg, dateien)
+    cfg, sprache_hinweis = Z.cfg, None
     referenzen, ut_cache = su.untertitel_besorgen(cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
-    if not referenzen and cfg is not Z.cfg:
-        su.info(f"⚠ Keine Vergleichs-Untertitel in {sprache_hinweis['nach']} gefunden – "
-                f"zurück zu {sprache_hinweis['von']}.")
-        sprache_hinweis = {**sprache_hinweis, "art": "nur_einblendungen",
-                           "grund": f"keine Vergleichs-Untertitel in „{sprache_hinweis['nach']}“"}
-        cfg = Z.cfg
-        referenzen, ut_cache = su.untertitel_besorgen(cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
     if not referenzen:
         raise RuntimeError(L("Keine Vergleichs-Untertitel gefunden (API-Schlüssel prüfen).",
                              "No reference subtitles found (check your API keys)."))
     ergebnisse = su.analysieren(cfg, dateien, episoden, referenzen, fortschritt=fortschritt,
                                 laufzeit=laufzeit, phase=phase)
+    # Kaum etwas erkannt? Vielleicht hat die Spur nur Einblendungen (Ort/Uhrzeit) und eine andere Sprache
+    # hat viel mehr Untertitel -> noch einmal mit dieser Sprache; das bessere Ergebnis zählt
+    lang = [e for e in ergebnisse if e.get("dauer", 0) >= su.SPRACHE_MIN_MINUTEN]
+    if su.erkennung_schwach(sum(1 for e in lang if e["status"] == "OK"), len(lang)):
+        cfg2, sprache_hinweis = su.sprache_waehlen(Z.cfg, [e["datei"] for e in lang])
+        if cfg2 is not Z.cfg:
+            fortschritt(0, 0, "", L("Zweiter Versuch mit anderer Untertitel-Sprache …",
+                                    "Second try with another subtitle language …"))
+            ref2, cache2 = su.untertitel_besorgen(cfg2, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
+            erg2 = su.analysieren(cfg2, dateien, episoden, ref2, fortschritt=fortschritt,
+                                  laufzeit=laufzeit, phase=phase) if ref2 else None
+            gut = lambda erg: sum(1 for e in erg if e["status"] == "OK")
+            if erg2 and gut(erg2) > gut(ergebnisse):
+                cfg, referenzen, ut_cache, ergebnisse = cfg2, ref2, cache2, erg2
+            else:
+                su.info(f"⚠ Auch mit {sprache_hinweis['nach']} nicht besser – bleibe bei {sprache_hinweis['von']}.")
+                sprache_hinweis = {**sprache_hinweis, "art": "nicht_besser"}
     phase("specials")
     bericht = {"sprach_warnung": sprache_hinweis}
     specials = su.specials_abgleichen(

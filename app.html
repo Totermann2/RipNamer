@@ -536,11 +536,11 @@ const TEXTE = {
     dbInfo: (art, d) => `TheDiscDB: ${art || "nicht beschriftet"} (${d})`,
     srtMarke: "📝 .srt", srtTitel: "Die erkannten Untertitel werden beim Umbenennen als .srt neben die Folge gelegt",
     sprachNamen: { en: "Englisch", de: "Deutsch", fr: "Französisch", es: "Spanisch", it: "Italienisch", nl: "Niederländisch" },
-    spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Die Untertitel-Spur „${n(h.von)}“ enthält nur Einblendungen</b> (Ort, Uhrzeit …), keine Dialoge – `
-      + `in ${h.dateien} von ${h.gesamt} geprüften Folgen. Damit lässt sich keine Folge erkennen. `
-      + (h.art === "sprache_gewechselt"
-        ? `Darum wurde diesmal automatisch <b>${n(h.nach)}</b> verglichen (Spur und Vergleichs-Untertitel). Gespeicherte .srt heißen dann „Folge.${h.nach}.srt“.`
-        : `<b style="color:var(--schlecht)">Es ging auch keine andere Sprache</b> (${h.grund}) – die Erkennung ist deshalb unsicher.`),
+    spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Mit der Untertitel-Spur „${n(h.von)}“ wurde kaum eine Folge erkannt</b>`
+      + (h.nur_einblendungen ? ` – sie enthält nur Einblendungen (Ort, Uhrzeit …), im Schnitt ${h.von_min} pro Minute.` : ".")
+      + (h.art === "sprache_gewechselt" ? ` Die Spur „${n(h.nach)}“ hat viel mehr Untertitel (${h.nach_min} pro Minute), darum wurde <b>${n(h.nach)}</b> verglichen (Spur und Vergleichs-Untertitel). Gespeicherte .srt heißen dann „Folge.${h.nach}.srt“.`
+        : h.art === "nicht_besser" ? ` Ein zweiter Versuch mit ${n(h.nach)} war nicht besser – das Ergebnis mit ${n(h.von)} bleibt.`
+        : ` <b style="color:var(--schlecht)">Es ging auch keine andere Sprache</b> (${h.grund}).`),
     dbBericht: b => ({
       fehler: `💿 TheDiscDB war nicht erreichbar (${b.fehler}).`,
       serie_fehlt: "💿 Diese Serie ist (noch) nicht in TheDiscDB.",
@@ -761,11 +761,11 @@ const TEXTE = {
     dbInfo: (art, d) => `TheDiscDB: ${art || "not labelled"} (${d})`,
     srtMarke: "📝 .srt", srtTitel: "The recognised subtitles are saved as .srt next to the episode when renaming",
     sprachNamen: { en: "English", de: "German", fr: "French", es: "Spanish", it: "Italian", nl: "Dutch" },
-    spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}The ${n(h.von)} subtitle track only contains captions</b> (place, time …), no dialogue – `
-      + `in ${h.dateien} of ${h.gesamt} checked episodes. Episodes can't be recognised from that. `
-      + (h.art === "sprache_gewechselt"
-        ? `So <b>${n(h.nach)}</b> was compared automatically this time (track and reference subtitles). Saved .srt files are named “Episode.${h.nach}.srt”.`
-        : `<b style="color:var(--schlecht)">No other language was possible either</b> (${h.grund}) – recognition is therefore unreliable.`),
+    spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Hardly any episode was recognised with the ${n(h.von)} subtitle track</b>`
+      + (h.nur_einblendungen ? ` – it only contains captions (place, time …), ${h.von_min} per minute on average.` : ".")
+      + (h.art === "sprache_gewechselt" ? ` The ${n(h.nach)} track has far more subtitles (${h.nach_min} per minute), so <b>${n(h.nach)}</b> was compared (track and reference subtitles). Saved .srt files are named “Episode.${h.nach}.srt”.`
+        : h.art === "nicht_besser" ? ` A second try with ${n(h.nach)} was not better – the ${n(h.von)} result is kept.`
+        : ` <b style="color:var(--schlecht)">No other language was possible either</b> (${h.grund}).`),
     dbBericht: b => ({
       fehler: `💿 TheDiscDB could not be reached (${b.fehler}).`,
       serie_fehlt: "💿 This series is not in TheDiscDB (yet).",
@@ -1859,8 +1859,8 @@ async function pLoeschen() {
     pBerichtZeigen(r.bericht);
   } catch (e) { toast(e.message, true); }
 }
-const pAuswahlKorr = () => pZeilen().filter(e => e.vorschlag && !e.korrigiert && !e.aussortiert && PR.wahl[e.datei]
-                                                && (!e.namens_vorschlag || $("p-namen").checked));
+// angehakt zählt immer – auch ein Namens-Vorschlag, den man von Hand anhakt (ohne „Alle Dateinamen vereinheitlichen“)
+const pAuswahlKorr = () => pZeilen().filter(e => e.vorschlag && !e.korrigiert && !e.aussortiert && PR.wahl[e.datei]);
 const pAuswahlWeg = () => pZeilen().filter(e => !e.vorschlag && !e.korrigiert && !e.aussortiert && !e.ausnahme && PR.weg[e.datei]);
 function pKnoepfe() {
   const ausgewaehlt = pAuswahlKorr(), weg = pAuswahlWeg();

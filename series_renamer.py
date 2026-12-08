@@ -2213,6 +2213,7 @@ def ergebnis_aktion(e):
 NUR_EINBLENDUNGEN_PRO_MIN = 3.0   # weniger Untertitel pro Minute = nur Einblendungen, keine Dialoge
 SPRACHE_MIN_MINUTEN = 15          # kürzere Dateien (Extras) zählen nicht mit
 SPRACHE_STICHPROBE = 12           # so viele Dateien werden höchstens angeschaut
+VIEL_GROESSER = 3                 # andere Sprache muss so viel mal mehr Untertitel haben
 
 
 def _untertitel_anzahlen(leser, datei, meta):
@@ -2302,8 +2303,9 @@ def tesseract_sprache_laden(sprache3):
 
 
 def sprache_waehlen(cfg, dateien):
-    """Prüft vor dem Lesen, ob die Untertitel in der eingestellten Sprache nur Einblendungen sind.
-    Gibt (cfg, hinweis) zurück. Ist ein Wechsel nötig und möglich, ist cfg eine Kopie mit anderer Sprache.
+    """Wird nur aufgerufen, wenn mit der eingestellten Sprache kaum eine Folge erkannt wurde: Gibt es eine andere
+    Sprache mit viel mehr Untertiteln (z. B. weil die englische Spur nur Einblendungen hat)?
+    Gibt (cfg, hinweis) zurück. Ist ein Wechsel sinnvoll und möglich, ist cfg eine Kopie mit anderer Sprache.
     hinweis: None (alles gut) · {"art": "sprache_gewechselt", "von", "nach", "dateien", "gesamt"}
              · {"art": "nur_einblendungen", "von", "dateien", "gesamt", "grund"} (keine andere Sprache möglich)"""
     von = cfg.get("allgemein", "sprache", fallback="en").strip() or "en"
@@ -2331,39 +2333,46 @@ def sprache_waehlen(cfg, dateien):
         log(f"Sprachprüfung: {Path(d).name} ({minuten:.0f} min): "
             + ", ".join(f"{k} {v:.1f}/min" for k, v in sorted(werte.items())))
         lang_dateien.append(werte)
-    # nur Dateien, die überhaupt eine Spur in der eingestellten Sprache haben
-    mit_spur = [w for w in lang_dateien if von in w]
-    duenn = [w for w in mit_spur if w[von] < NUR_EINBLENDUNGEN_PRO_MIN]
-    if not mit_spur or len(duenn) * 2 < len(mit_spur):
+    if not lang_dateien:
         return cfg, None
-    # andere Sprache: muss in (fast) allen dünnen Dateien vollständig sein und OCR-fähig
+    # Andere Sprache: Spur muss in (fast) allen Folgen viel größer sein (mind. 3×) und selbst vollständig
+    eigen = statistics.mean(w.get(von, 0) for w in lang_dateien)
     installiert = tesseract_sprachen(cfg)
     reihenfolge = [x for x in ["de", "en"] + list(SPRACHE_3) if x != von]
-    nach, grund = None, "keine andere Sprache mit vollständigen Untertiteln"
+    nach, grund = None, "keine andere Sprache hat deutlich mehr Untertitel"
     for kand in dict.fromkeys(reihenfolge):
-        voll = sum(1 for w in duenn if w.get(kand, 0) >= NUR_EINBLENDUNGEN_PRO_MIN)
-        if voll * 10 < len(duenn) * 8:
+        groesser = sum(1 for w in lang_dateien
+                       if w.get(kand, 0) >= max(VIEL_GROESSER * w.get(von, 0), NUR_EINBLENDUNGEN_PRO_MIN))
+        if groesser * 10 < len(lang_dateien) * 8:
             continue
         if installiert is not None and SPRACHE_3.get(kand, kand) not in installiert \
                 and not tesseract_sprache_laden(SPRACHE_3.get(kand, kand)):
-            grund = (f"{SPRACHE_DE.get(kand, kand)} wäre vollständig, aber das Tesseract-Sprachpaket "
+            grund = (f"{SPRACHE_DE.get(kand, kand)} hätte viel mehr Untertitel, aber das Tesseract-Sprachpaket "
                      f"„{SPRACHE_3.get(kand, kand)}“ fehlt und konnte nicht geladen werden")
             continue
         nach = kand
         break
-    basis = {"von": von, "dateien": len(duenn), "gesamt": len(mit_spur)}
+    basis = {"von": von, "gesamt": len(lang_dateien), "von_min": round(eigen, 1),
+             "nur_einblendungen": eigen < NUR_EINBLENDUNGEN_PRO_MIN}
     if not nach:
+        if eigen >= NUR_EINBLENDUNGEN_PRO_MIN:
+            return cfg, None   # eigene Spur ist normal groß – kein Sprachproblem
         info(f"\n⚠ WARNUNG: Die Untertitel-Spur „{SPRACHE_DE.get(von, von)}“ enthält nur Einblendungen "
-             f"(in {len(duenn)} von {len(mit_spur)} Folgen weniger als {NUR_EINBLENDUNGEN_PRO_MIN:g} pro Minute) – "
-             f"Erkennung wird unsicher ({grund}).")
+             f"(im Schnitt {eigen:.1f} Untertitel pro Minute) – Erkennung wird unsicher ({grund}).")
         return cfg, {"art": "nur_einblendungen", "grund": grund, **basis}
     neu = configparser.ConfigParser(interpolation=None)
     neu.read_dict({abschnitt: dict(cfg.items(abschnitt, raw=True)) for abschnitt in cfg.sections()})
     neu.set("allgemein", "sprache", nach)
-    info(f"\n⚠ WARNUNG: Die Untertitel-Spur „{SPRACHE_DE.get(von, von)}“ enthält nur Einblendungen "
-         f"(in {len(duenn)} von {len(mit_spur)} Folgen weniger als {NUR_EINBLENDUNGEN_PRO_MIN:g} pro Minute). "
-         f"Für diesen Durchgang wird stattdessen {SPRACHE_DE.get(nach, nach)} verglichen.")
-    return neu, {"art": "sprache_gewechselt", "nach": nach, **basis}
+    andere = statistics.mean(w.get(nach, 0) for w in lang_dateien)
+    info(f"\n⚠ WARNUNG: Mit der Untertitel-Spur „{SPRACHE_DE.get(von, von)}“ wurde kaum eine Folge erkannt "
+         f"(im Schnitt {eigen:.1f} Untertitel pro Minute). Die Spur „{SPRACHE_DE.get(nach, nach)}“ hat viel mehr "
+         f"({andere:.1f} pro Minute) – es wird noch einmal mit {SPRACHE_DE.get(nach, nach)} verglichen.")
+    return neu, {"art": "sprache_gewechselt", "nach": nach, "nach_min": round(andere, 1), **basis}
+
+
+def erkennung_schwach(anzahl_gut, anzahl):
+    """Wurde mit der eingestellten Sprache kaum etwas erkannt? (weniger als die Hälfte)"""
+    return anzahl > 0 and anzahl_gut * 2 < anzahl
 
 
 def srt_aktiv(cfg):
@@ -2850,7 +2859,8 @@ def titel_passt(dateiname, titel):
     return bool(rest) and all(_vergleichstext(t) in rest for t in titel)
 
 
-def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortschritt=None, abbrechen=None):
+def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortschritt=None, abbrechen=None,
+                  sprache_versuch=True):
     """Prüft eine schon sortierte Serie: Passt der Inhalt jeder Datei (Untertitel) zur Folge im Dateinamen?
     staffeln: Liste der zu prüfenden Staffeln (None = alle gefundenen).
     Gibt einen Bericht zurück: {serie, staffeln: [{staffel, folgen, referenzen, fehler, fehlend, titel,
@@ -2874,7 +2884,7 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
          + (f" ({len(ohne)} Dateien ohne Folgennummer im Namen)" if ohne else ""))
     if not auswahl:
         return bericht
-    leser_standard = MkvLeser(cfg)
+    leser = MkvLeser(cfg)
     heute = time.strftime("%Y-%m-%d")
     ausnahmen = ausnahmen_lesen(ordner)
 
@@ -2906,10 +2916,7 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
         letzte = max(episoden, default=0)
         extra = sorted({f for _, fl in gruppen[s] for f in fl if f not in episoden and 0 < f <= letzte + 3})
         such_folgen = {**episoden, **{f: f"Episode {f}" for f in extra}}
-        # Untertitel in der eingestellten Sprache nur Einblendungen? -> für diese Staffel andere Sprache
-        cfg_s, st["sprache"] = sprache_waehlen(cfg, [d for d, _ in gruppen[s]])
-        leser = MkvLeser(cfg_s) if cfg_s is not cfg else leser_standard
-        referenzen, _ = untertitel_besorgen(cfg_s, tmdb, tmdb_id, serienname, s, such_folgen)
+        referenzen, _ = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, s, such_folgen)
         st["referenzen"] = sum(1 for f in referenzen if f in episoden)
         st["extra_referenzen"] = sorted(f for f in referenzen if f not in episoden)
         abgleich = Abgleich(referenzen) if referenzen else None
@@ -3013,6 +3020,27 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
                  f"Inhalt am ehesten E{best:02d} ({best_wert:.0%})")
 
         _staffel_auswerten(ordner, serienname, st, episoden, ausstrahlung, heute, ausnahmen)
+
+    # Staffeln, in denen kaum etwas erkannt wurde: hat eine andere Sprache viel mehr Untertitel (z. B. weil die
+    # englische Spur nur Einblendungen hat)? Dann diese Staffel noch einmal damit prüfen; das bessere Ergebnis zählt
+    gut = lambda st_: sum(1 for e in st_["dateien"] if e["status"] in ("ok", "zaehlung", "falsch")
+                          and e["dauer"] >= SPRACHE_MIN_MINUTEN)
+    for nr, st in enumerate(bericht["staffeln"]):
+        lang = [e for e in st["dateien"] if e["dauer"] >= SPRACHE_MIN_MINUTEN]
+        if not sprache_versuch or st["fehler"] or abbrechen() or not erkennung_schwach(gut(st), len(lang)):
+            continue
+        cfg2, hinweis = sprache_waehlen(cfg, [e["datei"] for e in lang])
+        if cfg2 is not cfg:
+            info(f"\n=== Staffel {st['staffel']}: zweiter Versuch mit {hinweis['nach']} ===")
+            b2 = serie_pruefen(cfg2, tmdb, tmdb_id, serienname, ordner, staffeln=[st["staffel"]],
+                               abbrechen=abbrechen, sprache_versuch=False)
+            st2 = (b2["staffeln"] or [None])[0]
+            if st2 and not b2["abgebrochen"] and gut(st2) > gut(st):
+                bericht["staffeln"][nr] = st = st2
+            else:
+                info(f"⚠ Auch mit {hinweis['nach']} nicht besser – bleibe bei {hinweis['von']}.")
+                hinweis = {**hinweis, "art": "nicht_besser"}
+        st["sprache"] = hinweis
 
     if fortschritt:
         fortschritt(erledigt, gesamt, "")
@@ -3857,7 +3885,6 @@ def main():
          f"{len(dateien)} MKV-Dateien")
 
     uhr.schritt("untertitel")
-    cfg, _ = sprache_waehlen(cfg, dateien)
     referenzen, cache = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden)
     if not referenzen:
         sys.exit("Keine Vergleichs-Untertitel – API-Schlüssel prüfen oder .srt-Dateien manuell nach\n"
@@ -3866,6 +3893,17 @@ def main():
     uhr.schritt("analysieren")
     ergebnisse = analysieren(cfg, dateien, episoden, referenzen, args.auch_unsichere,
                              laufzeit=getattr(tmdb, "laufzeit", None), phase=uhr.schritt)
+    lang = [e for e in ergebnisse if e.get("dauer", 0) >= SPRACHE_MIN_MINUTEN]
+    if erkennung_schwach(sum(1 for e in lang if e["status"] == "OK"), len(lang)):
+        cfg2, hinweis = sprache_waehlen(cfg, [e["datei"] for e in lang])
+        if cfg2 is not cfg:
+            ref2, _ = untertitel_besorgen(cfg2, tmdb, tmdb_id, serienname, staffel, episoden)
+            erg2 = analysieren(cfg2, dateien, episoden, ref2, args.auch_unsichere,
+                               laufzeit=getattr(tmdb, "laufzeit", None)) if ref2 else None
+            if erg2 and sum(e["status"] == "OK" for e in erg2) > sum(e["status"] == "OK" for e in ergebnisse):
+                cfg, ergebnisse = cfg2, erg2
+            else:
+                info(f"⚠ Auch mit {hinweis['nach']} nicht besser – bleibe bei {hinweis['von']}.")
     uhr.schritt("specials")
     specials = specials_abgleichen(cfg, tmdb, tmdb_id, serienname, ergebnisse)
     uhr.schritt("discdb")
