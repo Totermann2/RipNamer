@@ -35,7 +35,7 @@ jobs:
           --icon assets/favicon.ico
           --add-data "app.html;."
           --add-data "assets;assets"
-          --hidden-import series_renamer
+          --hidden-import ripnamer
           app.py
 
       - name: Smoke test (EXE starts and answers)

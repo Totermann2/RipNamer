@@ -642,7 +642,7 @@ const TEXTE = {
     bSeit: d => `seit ${d}`, bEntfernen: "Aus der Liste nehmen", bStaffelOrdner: "📂 Staffelordner",
     bNotiz: "Notiz (z. B. DVD 3)",
     bAnzahlSerien: n => `${n} Serien`, bVollstaendig: (v, g) => `${v} von ${g} Folgen`, bUnsortiertKurz: "unsortiert",
-    neustartNoetig: (alt, neu) => `Das Programm wurde aktualisiert (läuft noch ${alt}, Oberfläche ist ${neu}). Bitte das schwarze Fenster schließen und start.bat neu starten – sonst fehlen neue Funktionen.`,
+    neustartNoetig: (alt, neu) => `Das Programm wurde aktualisiert (läuft noch ${alt}, Oberfläche ist ${neu}). Bitte das schwarze Fenster schließen und RipNamer.bat neu starten – sonst fehlen neue Funktionen.`,
     pIntro: "Für Serien, die schon sortiert sind: Das Programm liest kurz die Untertitel jeder Folge und meldet nur, wo der Inhalt nicht zum Dateinamen passt (z. B. „S03E04 ist eigentlich Folge 6“).",
     pSchrittOrdner: "Serienordner (mit Season 1, Season 2 …)", pSchrittPruefen: "Prüfen",
     pStarten: "Prüfung starten", pNeu: "Neu prüfen", pAbbrechen: "Abbrechen", pBricht: "Breche nach der aktuellen Datei ab …",
@@ -867,7 +867,7 @@ const TEXTE = {
     bSeit: d => `since ${d}`, bEntfernen: "Remove from list", bStaffelOrdner: "📂 Season folder",
     bNotiz: "Note (e.g. disc 3)",
     bAnzahlSerien: n => `${n} series`, bVollstaendig: (v, g) => `${v} of ${g} episodes`, bUnsortiertKurz: "unsorted",
-    neustartNoetig: (alt, neu) => `The program was updated (still running ${alt}, interface is ${neu}). Please close the black window and run start.bat again – otherwise new features are missing.`,
+    neustartNoetig: (alt, neu) => `The program was updated (still running ${alt}, interface is ${neu}). Please close the black window and run RipNamer.bat again – otherwise new features are missing.`,
     pIntro: "For series that are already sorted: the app briefly reads the subtitles of every episode and only reports where the content does not match the file name (e.g. “S03E04 is actually episode 6”).",
     pSchrittOrdner: "Series folder (containing Season 1, Season 2 …)", pSchrittPruefen: "Check",
     pStarten: "Start check", pNeu: "Check again", pAbbrechen: "Cancel", pBricht: "Stopping after the current file …",
@@ -924,7 +924,7 @@ const TEXTE = {
     pRefs: (r, n) => `reference subtitles ${r}/${n}`,
   },
 };
-const VERSION = "1.11";   // muss zu VERSION in series_renamer.py passen
+const VERSION = "1.12";   // muss zu VERSION in ripnamer.py passen
 let SPRACHE = "de";
 try { SPRACHE = localStorage.getItem("sprache") || "de"; } catch (e) {}   // Standard: Deutsch
 function t(schluessel, ...args) {

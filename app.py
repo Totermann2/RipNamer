@@ -4,9 +4,9 @@ RipNamer – Oberfläche
 ==============================
 
 Startet einen kleinen Webserver nur für diesen PC (127.0.0.1:8765) und öffnet die Bedienoberfläche
-(app.html) im Browser. Die eigentliche Arbeit erledigt series_renamer.py.
+(app.html) im Browser. Die eigentliche Arbeit erledigt ripnamer.py.
 
-Start:  python app.py        (Windows: start.bat doppelklicken)
+Start:  python app.py        (Windows: RipNamer.bat doppelklicken)
 """
 
 import concurrent.futures
@@ -27,7 +27,7 @@ from pathlib import Path
 
 import requests
 
-import series_renamer as su
+import ripnamer as su
 
 PORT = 8765
 HTML_DATEI = su.RESSOURCEN_ORDNER / "app.html"     # bei der EXE: in der EXE eingepackt
@@ -1471,7 +1471,7 @@ class Handler(BaseHTTPRequestHandler):
                     os_kontingent_abfragen()
                 self._antwort(ZAEHLER.stand())
             else:
-                self._fehler(L("Diese Funktion kennt das laufende Programm nicht – bitte das schwarze Fenster schließen und start.bat neu starten.", "The running program does not know this function – please close the black window and run start.bat again."), 404)
+                self._fehler(L("Diese Funktion kennt das laufende Programm nicht – bitte das schwarze Fenster schließen und RipNamer.bat neu starten.", "The running program does not know this function – please close the black window and run RipNamer.bat again."), 404)
         except Exception as e:
             su.log(traceback.format_exc())
             self._fehler(e)
@@ -1611,7 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._antwort({"ok": True})
                 threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
             else:
-                self._fehler(L("Diese Funktion kennt das laufende Programm nicht – bitte das schwarze Fenster schließen und start.bat neu starten.", "The running program does not know this function – please close the black window and run start.bat again."), 404)
+                self._fehler(L("Diese Funktion kennt das laufende Programm nicht – bitte das schwarze Fenster schließen und RipNamer.bat neu starten.", "The running program does not know this function – please close the black window and run RipNamer.bat again."), 404)
         except Exception as e:
             su.log(traceback.format_exc())
             self._fehler(e)

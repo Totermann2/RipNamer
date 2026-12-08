@@ -103,7 +103,7 @@ Im Reiter **Einstellungen** eintragen und **Verbindung testen** drücken – die
 1. Dieses Projekt in einen beliebigen Ordner herunterladen, z. B. `C:\Tools\RipNamer`.
 2. Python installieren, dann in diesem Ordner `pip install -r requirements.txt` ausführen.
 3. MKVToolNix, Tesseract und (empfohlen) ffmpeg installieren.
-4. **`start.bat`** doppelklicken (oder `python app.py`). Die Oberfläche öffnet sich im Browser unter `http://127.0.0.1:8765`.
+4. **`RipNamer.bat`** doppelklicken (oder `python app.py`). Die Oberfläche öffnet sich im Browser unter `http://127.0.0.1:8765`.
 5. Im Reiter **Einstellungen** die API-Schlüssel eintragen. Der Reiter **Setup** zeigt, ob alles installiert ist.
 
 ## Benutzung
@@ -133,10 +133,10 @@ Status: **sicher** · **per Ausschluss** (für diese Folge gab es keine Vergleic
 ### Kommandozeile
 
 ```
-python series_renamer.py "\\SERVER\Medien\The Big Bang Theory\Season 7"              # nur Vorschau
-python series_renamer.py "…\Season 7" --serie "The Big Bang Theory" --ausfuehren     # umbenennen
-python series_renamer.py "…\Season 7" --rueckgaengig                                  # rückgängig
-python series_renamer.py "\\SERVER\Medien\The Big Bang Theory" --pruefen               # sortierte Serie prüfen
+python ripnamer.py "\\SERVER\Medien\The Big Bang Theory\Season 7"              # nur Vorschau
+python ripnamer.py "…\Season 7" --serie "The Big Bang Theory" --ausfuehren     # umbenennen
+python ripnamer.py "…\Season 7" --rueckgaengig                                  # rückgängig
+python ripnamer.py "\\SERVER\Medien\The Big Bang Theory" --pruefen               # sortierte Serie prüfen
 ```
 
 Optionen: `--serie NAME`, `--staffel N`, `--tmdb-id ID`, `--ausfuehren`, `--auch-unsichere`, `--rueckgaengig`, `--pruefen` (Ordner = Serienordner; mit `--staffel` nur diese Staffel, mit `--ausfuehren` werden die Vorschläge umbenannt). Die Staffel wird aus Ordnernamen wie `Season 7`, `Staffel 7` oder `S07` erkannt.
@@ -169,10 +169,10 @@ Alles lässt sich im Reiter Einstellungen ändern; gespeichert wird in der `conf
 
 ```
 RipNamer/
-├── start.bat              Oberfläche starten (Windows)
+├── RipNamer.bat              Oberfläche starten (Windows)
 ├── app.py                 kleiner Webserver für die Oberfläche (nur von diesem PC erreichbar)
 ├── app.html               die Oberfläche
-├── series_renamer.py      Programmkern und Kommandozeile
+├── ripnamer.py      Programmkern und Kommandozeile
 ├── requirements.txt       Python-Pakete
 ├── LICENSE                MIT-Lizenz
 ├── config.ini             deine Einstellungen und API-Schlüssel – nie weitergeben oder veröffentlichen

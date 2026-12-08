@@ -1,8 +1,13 @@
 # Änderungen
 
-Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als `VERSION` in `series_renamer.py` und `app.html`.
+Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als `VERSION` in `ripnamer.py` und `app.html`.
 
 🇬🇧 English version: [CHANGELOG.md](CHANGELOG.md)
+
+## 1.12 – noch nicht veröffentlicht
+
+### Geändert
+- **Startdatei umbenannt**: `start.bat` heißt jetzt `RipNamer.bat`, der Programmkern `series_renamer.py` heißt jetzt `ripnamer.py` (Kommandozeile: `python ripnamer.py …`). Der alte Projektname taucht nirgends mehr auf. Beim Aktualisieren eines bestehenden Ordners kannst du die alte `start.bat` und `series_renamer.py` löschen.
 
 ## 1.11 – noch nicht veröffentlicht
 

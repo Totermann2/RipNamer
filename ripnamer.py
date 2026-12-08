@@ -52,7 +52,7 @@ try:
 except ImportError:
     sys.exit("Missing: Pillow  ->  pip install requests pillow")
 
-VERSION = "1.11"
+VERSION = "1.12"
 if getattr(sys, "frozen", False):   # als RipNamer.exe gestartet (PyInstaller)
     SKRIPT_ORDNER = Path(sys.executable).resolve().parent          # Daten und config.ini neben der EXE
     RESSOURCEN_ORDNER = Path(getattr(sys, "_MEIPASS", SKRIPT_ORDNER))  # app.html und assets aus der EXE
@@ -202,7 +202,7 @@ def _dpapi(daten, verschluesseln):
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
     kernel32.LocalFree.restype = ctypes.c_void_p
     if verschluesseln:
-        ok = crypt32.CryptProtectData(ctypes.byref(ein), ctypes.c_wchar_p("SerienUmbenennen"), None, None,
+        ok = crypt32.CryptProtectData(ctypes.byref(ein), ctypes.c_wchar_p("RipNamer"), None, None,
                                       None, 0x01, ctypes.byref(aus))
     else:
         ok = crypt32.CryptUnprotectData(ctypes.byref(ein), None, None, None, None, 0x01, ctypes.byref(aus))
@@ -4163,7 +4163,7 @@ def main_pruefen(cfg, ordner, args):
         umbenennen_ausfuehren(ordner, plan)
     except RuntimeError as e:
         sys.exit(f"Aborted: {e}")
-    info(f"\nCorrected. Undo:  python series_renamer.py \"{ordner}\" --rueckgaengig")
+    info(f"\nCorrected. Undo:  python ripnamer.py \"{ordner}\" --rueckgaengig")
 
 
 def main():
@@ -4298,7 +4298,7 @@ def main():
     except RuntimeError as e:
         sys.exit(f"Aborted: {e}")
     info(f"\nDone. Log: {ordner / LOG_NAME}\n"
-         f"Undo:  python series_renamer.py \"{ordner}\" --rueckgaengig")
+         f"Undo:  python ripnamer.py \"{ordner}\" --rueckgaengig")
 
 
 if __name__ == "__main__":

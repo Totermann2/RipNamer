@@ -102,7 +102,7 @@ Enter them on the **Settings** tab and press **Test connection** – tests never
 1. Download or clone this repository into a folder of your choice, e.g. `C:\Tools\RipNamer`.
 2. Install Python, then in that folder run `pip install -r requirements.txt`.
 3. Install MKVToolNix, Tesseract and (recommended) ffmpeg.
-4. Double-click **`start.bat`** (or run `python app.py`). The app opens in your browser at `http://127.0.0.1:8765`.
+4. Double-click **`RipNamer.bat`** (or run `python app.py`). The app opens in your browser at `http://127.0.0.1:8765`.
 5. Enter your API keys on the **Settings** tab. The **Setup** tab shows whether everything is installed.
 
 ## Usage
@@ -132,10 +132,10 @@ Status meanings: **reliable** · **by elimination** (no reference subtitles for 
 ### Command line
 
 ```
-python series_renamer.py "\\SERVER\Media\The Big Bang Theory\Season 7"              # preview only
-python series_renamer.py "…\Season 7" --serie "The Big Bang Theory" --ausfuehren     # rename
-python series_renamer.py "…\Season 7" --rueckgaengig                                  # undo
-python series_renamer.py "\\SERVER\Media\The Big Bang Theory" --pruefen               # check a sorted series
+python ripnamer.py "\\SERVER\Media\The Big Bang Theory\Season 7"              # preview only
+python ripnamer.py "…\Season 7" --serie "The Big Bang Theory" --ausfuehren     # rename
+python ripnamer.py "…\Season 7" --rueckgaengig                                  # undo
+python ripnamer.py "\\SERVER\Media\The Big Bang Theory" --pruefen               # check a sorted series
 ```
 
 Options: `--serie NAME`, `--staffel N` (season), `--tmdb-id ID`, `--ausfuehren` (execute), `--auch-unsichere` (also rename uncertain matches), `--rueckgaengig` (undo), `--pruefen` (check a sorted series: folder = series folder; with `--staffel` only that season, with `--ausfuehren` the suggested names are applied). The season is detected from folder names like `Season 7`, `Staffel 7` or `S07`. Command-line output is in German.
@@ -168,10 +168,10 @@ All settings can be changed on the Settings tab; they are stored in `config.ini`
 
 ```
 RipNamer/
-├── start.bat              start the app (Windows)
+├── RipNamer.bat              start the app (Windows)
 ├── app.py                 small local web server for the UI (only reachable from this PC)
 ├── app.html               the UI
-├── series_renamer.py      core logic and command line
+├── ripnamer.py      core logic and command line
 ├── requirements.txt       Python packages
 ├── LICENSE                MIT license
 ├── config.ini             your settings and API keys – never share or publish this file
