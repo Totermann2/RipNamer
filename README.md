@@ -39,6 +39,7 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Queue** – add several seasons and let them run one after another (e.g. overnight). Optionally renames all safe matches right away, so only uncertain files are left for you
 - **Faster** – several files are read at the same time (setting `parallel`, default 3)
 - **Clear cache** – one button each for downloaded subtitles and recognised text (Settings tab), handy when something was detected wrongly
+- **🎬 Movies (BETA, untested)** – separate tab: finds the main movie of a disc via TMDB runtime (and subtitles if several titles fit), names it `Title (Year) [tmdbid-X]` for Jellyfin and moves the rest to `extras/`. Work in progress, use at your own risk
 - **Subtitles as .srt** – the subtitles read from the disc are saved as `… - S01E01 - Title.en.srt` next to the episode with the button **📝 Create .srt**, so Jellyfin can show text subtitles instead of burning image subtitles into the picture. Files the scan read completely anyway get their .srt automatically (setting `srt_speichern`). Subtitle files next to a renamed file move along
 - **TheDiscDB check** – the result is compared with [TheDiscDB](https://thediscdb.com) (which disc title is which episode); differences are marked "uncertain" (setting `discdb`, no account needed)
 - **Windows EXE** – each release has a `RipNamer.exe` that needs no Python installation

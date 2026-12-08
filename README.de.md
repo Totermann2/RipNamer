@@ -40,6 +40,7 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Warteschlange** – mehrere Staffeln hinzufügen und nacheinander erkennen lassen (z. B. über Nacht). Auf Wunsch werden sichere Treffer gleich umbenannt, sodass für dich nur die unsicheren übrig bleiben
 - **Schneller** – mehrere Dateien werden gleichzeitig gelesen (Einstellung `parallel`, Standard 3)
 - **Zwischenspeicher leeren** – je ein Knopf für heruntergeladene Untertitel und erkannte Texte (Reiter Einstellungen), praktisch zur Fehlersuche
+- **🎬 Filme (BETA, ungetestet)** – eigener Reiter: findet den Hauptfilm einer Disc über die TMDB-Laufzeit (und Untertitel, wenn mehrere Titel passen), benennt ihn `Titel (Jahr) [tmdbid-X]` für Jellyfin und schiebt den Rest nach `extras/`. Work in Progress, auf eigene Gefahr
 - **Untertitel als .srt** – die von der Disc gelesenen Untertitel werden als `… - S01E01 - Titel.en.srt` per Knopf **📝 .srt erstellen** neben die Folge gelegt, so zeigt Jellyfin Text-Untertitel, statt Bild-Untertitel ins Bild einzubrennen. Dateien, die der Scan ohnehin ganz gelesen hat, bekommen ihre .srt automatisch (Einstellung `srt_speichern`). Untertitel neben einer umbenannten Datei wandern mit
 - **Kontrolle mit TheDiscDB** – das Ergebnis wird mit [TheDiscDB](https://thediscdb.com) verglichen (welcher Disc-Titel welche Folge ist); Abweichungen werden „unsicher“ markiert (Einstellung `discdb`, kein Konto nötig)
 - **Windows-EXE** – jedes Release enthält eine `RipNamer.exe`, die ohne Python-Installation läuft

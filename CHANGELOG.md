@@ -7,6 +7,7 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
 ## 1.12 – unreleased
 
 ### Added
+- **🎬 Movies (BETA – work in progress, untested, use at your own risk)**: new tab to sort movie discs. Finds the main movie by comparing the length with the TMDB runtime; if several titles fit (Blu-ray playlist tricks) the beginning of their subtitles is compared with a movie subtitle from SubDL/OpenSubtitles. Everything else goes to `extras/`. Naming follows Jellyfin: `Title (Year) [tmdbid-X]/Title (Year) [tmdbid-X].mkv`, an edition (Extended, Director's Cut …) can be added as ` - Extended`. Shows a preview before renaming, undo works. Not tested with a real disc yet.
 - **📝 Create .srt button**: the scan no longer reads every recognised episode completely just to save a .srt. A .srt is only taken over automatically when the scan read the whole file anyway. For all episodes there is a new button **📝 Create .srt** (Rename and Check): it reads the whole track once, saves `Name.en.srt` next to the episode and skips episodes that already have one. Renaming takes the .srt along.
 - **Progress bar while renaming**: renaming, undo and “Done” in Check show a progress window, so you can see that something is happening. Clicking twice no longer starts a second run.
 

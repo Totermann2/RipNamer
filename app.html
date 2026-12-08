@@ -227,6 +227,7 @@
     <button class="aktiv" id="r-umbenennen" onclick="seite('umbenennen')" data-i18n="reiterUmbenennen">Umbenennen</button>
     <button id="r-pruefen" onclick="seite('pruefen')" data-i18n="reiterPruefen">Prüfen</button>
     <button id="r-bibliothek" onclick="seite('bibliothek')" data-i18n="reiterBibliothek">Bibliothek</button>
+    <button id="r-filme" onclick="seite('filme')" data-i18n="reiterFilme">Filme (Beta)</button>
     <button id="r-einstellungen" onclick="seite('einstellungen')" data-i18n="reiterEinstellungen">Einstellungen</button>
     <button id="r-setup" onclick="seite('setup')" data-i18n="reiterSetup">Setup</button>
   </nav>
@@ -399,6 +400,60 @@
   </section>
 </main>
 
+<!-- ============================== Filme (BETA) ============================== -->
+<main id="s-filme" class="versteckt">
+  <div class="warnleiste"><b data-i18n="fBetaTitel"></b> <span data-i18n="fBetaText"></span></div>
+  <div class="pr-raster">
+    <section class="karte">
+      <h2><span class="nr">1</span> <span data-i18n="fSchrittOrdner">Disc-Ordner</span></h2>
+      <div class="zeile">
+        <input type="text" id="f-ordner" placeholder="\\SERVER\Media\Nicht Sortiert\Film" onkeydown="if(event.key==='Enter')fOrdnerLaden()">
+        <button onclick="fOrdnerLaden()">OK</button>
+        <button onclick="fOrdnerDialog()" data-i18n="durchsuchen">Durchsuchen …</button>
+      </div>
+      <div id="f-ordner-info" class="hinweis"></div>
+    </section>
+    <section class="karte">
+      <h2><span class="nr">2</span> <span data-i18n="fSchrittFilm">Film</span></h2>
+      <div class="zeile">
+        <input type="text" id="f-suche" data-i18n-ph="fSuchePh" onkeydown="if(event.key==='Enter')fSuchen()">
+        <button class="blau" onclick="fSuchen()" data-i18n="suchen">Suchen</button>
+      </div>
+      <div id="f-treffer" class="treffer"></div>
+      <div id="f-film-gewaehlt" class="hinweis"></div>
+    </section>
+  </div>
+  <section class="karte" style="margin-top:16px">
+    <h2><span class="nr">3</span> <span data-i18n="fSchrittAnalyse">Hauptfilm finden</span></h2>
+    <div class="scanleiste">
+      <button class="primaer" id="f-knopf" onclick="fStarten()" disabled data-i18n="fStarten">Analysieren</button>
+      <div class="balken"><div id="f-balken"></div></div>
+      <span id="f-text" class="leise"></span>
+    </div>
+    <div id="f-lese-stand" class="lese-stand"></div>
+    <details class="log"><summary class="leise" data-i18n="ablaufAnzeigen">Ablauf anzeigen</summary><pre id="f-log"></pre></details>
+    <div id="f-ergebnis" class="versteckt" style="margin-top:14px">
+      <div id="f-hinweise"></div>
+      <table><thead><tr><th data-i18n="spDatei"></th><th data-i18n="fSpLaenge"></th><th data-i18n="fSpAehnlich"></th><th data-i18n="fSpRolle"></th></tr></thead>
+        <tbody id="f-tabelle"></tbody></table>
+      <div class="zeile" style="margin-top:12px;flex-wrap:wrap;gap:10px">
+        <label><span class="leise" data-i18n="fTitel"></span> <input type="text" id="f-titel" oninput="fVorschau()" style="width:260px"></label>
+        <label><span class="leise" data-i18n="fFassung"></span> <select id="f-edition" onchange="fVorschau()"></select></label>
+      </div>
+      <div class="zeile" style="margin-top:8px">
+        <span class="leise" data-i18n="fZiel"></span>
+        <input type="text" id="f-ziel" onchange="fVorschau()">
+        <button onclick="fZielDialog()" data-i18n="durchsuchen">Durchsuchen …</button>
+      </div>
+      <pre id="f-vorschau" class="log" style="white-space:pre-wrap;margin-top:10px"></pre>
+      <div class="knopfleiste">
+        <button onclick="fRueckgaengig()" data-i18n="rueckgaengig">↶ Rückgängig</button>
+        <button class="primaer" onclick="fUmbenennen()" data-i18n="fUmbenennen">Umbenennen</button>
+      </div>
+    </div>
+  </section>
+</main>
+
 <!-- ============================== Bibliothek ============================== -->
 <main id="s-bibliothek" class="versteckt">
   <div class="seitenkopf">
@@ -479,6 +534,18 @@ const TEXTE = {
   de: {
     titel1: "Rip", titel2: "Namer", reiterUmbenennen: "Umbenennen", reiterEinstellungen: "Einstellungen",
     reiterSetup: "Setup", beenden: "Beenden",
+    reiterFilme: "🎬 Filme (Beta)", fBetaTitel: "⚠ BETA – Work in Progress, ungetestet, Benutzung auf eigene Gefahr.",
+    fBetaText: "Die Film-Erkennung ist neu und wurde noch mit keiner echten Disc ausprobiert. Bitte die Vorschau genau ansehen, bevor du umbenennst (Rückgängig geht).",
+    fSchrittOrdner: "Disc-Ordner", fSchrittFilm: "Film", fSchrittAnalyse: "Hauptfilm finden", fSuchePh: "Filmtitel oder IMDb-Link …",
+    fStarten: "Analysieren", fSpLaenge: "Länge", fSpAehnlich: "Untertitel-Vergleich", fSpRolle: "Wird zu",
+    fRolleFilm: "🎬 Hauptfilm", fRolleExtra: "Extra (extras/)", fRolleNichts: "nicht anfassen",
+    fTitel: "Titel", fFassung: "Fassung", fKeineFassung: "– keine (normale Fassung) –", fZiel: "Zielordner (Filme):",
+    fUmbenennen: "Umbenennen", fOrdnerInfo: n => `${n} MKV-Dateien gefunden`, fFilmGewaehlt: (n, j, l) => `Gewählt: <b>${n}</b>${j ? ` (${j})` : ""}${l ? ` · ${l} min laut TMDB` : ""}`,
+    fFertig: s => `Fertig in ${s}`, fFrage: n => `${n} Dateien verschieben/umbenennen?\n\nBETA – bitte die Vorschau prüfen.`, fErledigt: n => `${n} Dateien umbenannt`, fZurueck: n => `${n} Umbenennungen rückgängig gemacht`,
+    fHinweis: { keine_dateien: "Keine MKV-Dateien im Ordner.", keine_passende_laenge: "Kein Titel hat genau die TMDB-Laufzeit – der längste passende wurde gewählt (evtl. andere Fassung).",
+      nach_laenge: "Laufzeit bei TMDB unbekannt – der längste Titel wurde als Hauptfilm gewählt.", kein_untertitel: "Mehrere Titel sind gleich lang, aber es gab keinen Film-Untertitel zum Vergleich – bitte prüfen.",
+      mehrere_aehnlich: "Mehrere gleich lange Titel passen fast gleich gut zum Untertitel (Blu-ray-Playlist-Trick?) – bitte prüfen, z. B. per VLC.",
+      bitte_pruefen: "", laenger: "Der Hauptfilm ist deutlich länger als die Kinofassung bei TMDB – vielleicht Extended / Director's Cut. Fassung unten wählen." },
     tmdbFehlt: "Es ist noch kein TMDB-Schlüssel eingetragen. ", tmdbFehltLink: "Jetzt unter Einstellungen eintragen →",
     schrittSerie: "Serie", schrittStaffel: "Staffel", schrittOrdner: "Ordner mit den MKV-Dateien", schrittErkennen: "Erkennen",
     suchePlatzhalter: "Name, IMDb-Link oder IMDb-ID (tt0898266) …", suchen: "Suchen", sucht: "Suche …",
@@ -714,6 +781,18 @@ const TEXTE = {
   },
   en: {
     titel1: "Rip", titel2: "Namer", reiterUmbenennen: "Rename", reiterEinstellungen: "Settings", reiterSetup: "Setup", beenden: "Quit",
+    reiterFilme: "🎬 Movies (beta)", fBetaTitel: "⚠ BETA – work in progress, untested, use at your own risk.",
+    fBetaText: "Movie recognition is new and has not been tried with a real disc yet. Check the preview carefully before renaming (undo works).",
+    fSchrittOrdner: "Disc folder", fSchrittFilm: "Movie", fSchrittAnalyse: "Find the main movie", fSuchePh: "Movie title or IMDb link …",
+    fStarten: "Analyse", fSpLaenge: "Length", fSpAehnlich: "Subtitle match", fSpRolle: "Becomes",
+    fRolleFilm: "🎬 Main movie", fRolleExtra: "Extra (extras/)", fRolleNichts: "leave alone",
+    fTitel: "Title", fFassung: "Edition", fKeineFassung: "– none (regular cut) –", fZiel: "Target folder (movies):",
+    fUmbenennen: "Rename", fOrdnerInfo: n => `${n} MKV files found`, fFilmGewaehlt: (n, j, l) => `Selected: <b>${n}</b>${j ? ` (${j})` : ""}${l ? ` · ${l} min according to TMDB` : ""}`,
+    fFertig: s => `Done in ${s}`, fFrage: n => `Move/rename ${n} files?\n\nBETA – please check the preview.`, fErledigt: n => `${n} files renamed`, fZurueck: n => `${n} renames undone`,
+    fHinweis: { keine_dateien: "No MKV files in the folder.", keine_passende_laenge: "No title has exactly the TMDB runtime – the longest fitting one was chosen (maybe another cut).",
+      nach_laenge: "Runtime unknown at TMDB – the longest title was chosen as the main movie.", kein_untertitel: "Several titles have the same length, but no movie subtitle was found to compare – please check.",
+      mehrere_aehnlich: "Several titles of the same length match the subtitle almost equally well (Blu-ray playlist trick?) – please check, e.g. in VLC.",
+      bitte_pruefen: "", laenger: "The main movie is much longer than the theatrical cut on TMDB – maybe Extended / Director's Cut. Choose the edition below." },
     tmdbFehlt: "No TMDB key has been entered yet. ", tmdbFehltLink: "Enter it under Settings →",
     schrittSerie: "Series", schrittStaffel: "Season", schrittOrdner: "Folder with the MKV files", schrittErkennen: "Detect",
     suchePlatzhalter: "Name, IMDb link or IMDb ID (tt0898266) …", suchen: "Search", sucht: "Searching …",
@@ -1023,7 +1102,7 @@ function toast(text, fehler = false) {
   el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", fehler ? 9000 : 4500);
 }
 function seite(name) {
-  ["umbenennen", "pruefen", "bibliothek", "einstellungen", "setup"].forEach(n => {
+  ["umbenennen", "pruefen", "bibliothek", "filme", "einstellungen", "setup"].forEach(n => {
     $("s-" + n).classList.toggle("versteckt", n !== name);
     $("r-" + n).classList.toggle("aktiv", n === name);
   });
@@ -2329,6 +2408,97 @@ async function mitUmbenennStand(fn) {
     $("umb-text").textContent = `${(t("umbSchritt") || {})[s.schritt] || s.schritt} … ${Math.round(p)} %`;
   }, 400);
   try { return await fn(); } finally { clearInterval(iv); ov.classList.add("versteckt"); }
+}
+// =====================================================================================
+//  Filme (BETA)
+// =====================================================================================
+const FI = { film: null, ordner: null, poll: null, erg: null, treffer: [], vt: null };
+function fOrdnerZeigen(o) {
+  if (!o.ok) { $("f-ordner-info").innerHTML = `<span class="fehler">${esc(o.fehler || "")}</span>`; return; }
+  FI.ordner = o.pfad; $("f-ordner").value = o.pfad; $("f-ziel").value = o.ziel || "";
+  $("f-ordner-info").textContent = t("fOrdnerInfo", o.anzahl);
+  if (!$("f-suche").value) $("f-suche").value = o.pfad.split(/[\\/]/).pop().replace(/[_.]/g, " ");
+  fBereit();
+}
+async function fOrdnerDialog() { try { const o = await api("/api/film_ordner_dialog", {}); if (!o.abgebrochen) fOrdnerZeigen(o); } catch (e) { toast(e.message, true); } }
+async function fOrdnerLaden() { const p = $("f-ordner").value.trim(); if (!p) return fOrdnerDialog(); try { fOrdnerZeigen(await api("/api/film_ordner", { pfad: p })); } catch (e) { toast(e.message, true); } }
+async function fZielDialog() { try { const o = await api("/api/film_ziel_dialog", {}); if (o.ok) { $("f-ziel").value = o.pfad; fVorschau(); } } catch (e) { toast(e.message, true); } }
+async function fSuchen() {
+  const q = $("f-suche").value.trim(); if (!q) return;
+  $("f-treffer").innerHTML = `<span class="leise">${t("sucht")}</span>`;
+  try {
+    FI.treffer = await api("/api/film_suche?q=" + encodeURIComponent(q));
+    $("f-treffer").innerHTML = !FI.treffer.length ? `<span class="leise">${t("nichtsGefunden")}</span>` : FI.treffer.map((x, i) => `
+      <div class="t" onclick="fFilmWaehlen(${i})" title="${esc(x.inhalt)}">
+        ${x.bild ? `<img src="${x.bild}" loading="lazy" alt="">` : `<div class="poster-leer">${t("keinBild")}</div>`}
+        <div><b>${esc(x.name)}</b><br><span class="leise">${esc(x.jahr)}</span></div>
+      </div>`).join("");
+  } catch (e) { $("f-treffer").innerHTML = ""; toast(e.message, true); }
+}
+function fFilmWaehlen(i) {
+  FI.film = FI.treffer[i]; $("f-treffer").innerHTML = "";
+  $("f-film-gewaehlt").innerHTML = t("fFilmGewaehlt", esc(FI.film.name), FI.film.jahr, null);
+  fBereit();
+}
+function fBereit() { $("f-knopf").disabled = !(FI.film && FI.ordner) || !!FI.poll; }
+async function fStarten() {
+  try { await api("/api/film_analyse", { id: FI.film.id, ordner: FI.ordner }); } catch (e) { toast(e.message, true); return; }
+  $("f-ergebnis").classList.add("versteckt"); FI.poll = setInterval(fStatus, 800); fBereit(); fStatus();
+}
+async function fStatus() {
+  let s; try { s = await api("/api/film_status"); } catch (e) { return; }
+  $("f-balken").style.width = (s.fertig ? 100 : Math.max(3, (s.n ? s.i / s.n : 0) * 100)) + "%";
+  $("f-text").textContent = s.fehler ? `${t("fehler")}: ${s.fehler}` : s.fertig ? t("fFertig", sekText(s.laufzeit || 0)) : `${s.n ? `(${s.i}/${s.n}) ` : ""}${s.datei || ""}`;
+  $("f-log").textContent = (s.zeilen || []).join("\n");
+  leseStandZeigen("f-lese-stand", s.lese_stand);
+  if (s.laeuft) return;
+  clearInterval(FI.poll); FI.poll = null; fBereit();
+  if (s.fehler) toast(s.fehler, true);
+  if (s.ergebnis) fZeigen(s.ergebnis);
+}
+function fZeigen(erg) {
+  FI.erg = erg; $("f-ergebnis").classList.remove("versteckt");
+  $("f-film-gewaehlt").innerHTML = t("fFilmGewaehlt", esc(erg.film.titel), erg.film.jahr, erg.film.laufzeit);
+  $("f-titel").value = erg.film.titel;
+  const h = t("fHinweis");
+  $("f-hinweise").innerHTML = erg.hinweise.filter(x => h[x]).map(x => `<div class="hinweis warn">⚠ ${esc(h[x])}</div>`).join("");
+  $("f-edition").innerHTML = `<option value="">${t("fKeineFassung")}</option>` + erg.editionen.map(x => `<option>${esc(x)}</option>`).join("");
+  $("f-tabelle").innerHTML = erg.dateien.map((e, i) => `<tr>
+      <td class="dateiname">${esc(e.datei)}${e.hinweis ? `<div class="leise">${esc(e.hinweis)}</div>` : ""}</td>
+      <td>${e.dauer.toFixed(0)} min</td>
+      <td>${e.score == null ? "–" : Math.round(e.score * 100) + " %"}</td>
+      <td><select id="f-rolle-${i}" onchange="fRolle(${i}, this.value)">
+        <option value="film" ${e.rolle === "film" ? "selected" : ""}>${t("fRolleFilm")}</option>
+        <option value="extra" ${e.rolle === "extra" ? "selected" : ""}>${t("fRolleExtra")}</option>
+        <option value="" ${!e.rolle ? "selected" : ""}>${t("fRolleNichts")}</option></select></td></tr>`).join("");
+  fVorschau();
+}
+function fRolle(i, wert) {
+  FI.erg.dateien.forEach((e, j) => { if (j === i) e.rolle = wert || null; else if (wert === "film" && e.rolle === "film") { e.rolle = "extra"; $("f-rolle-" + j).value = "extra"; } });
+  fVorschau();
+}
+function fDaten() {
+  return { zuordnung: FI.erg.dateien.map(e => ({ datei: e.datei, rolle: e.rolle })), ziel: $("f-ziel").value.trim(),
+           edition: $("f-edition").value, titel: $("f-titel").value.trim() };
+}
+function fVorschau() {
+  if (!FI.erg) return;
+  clearTimeout(FI.vt);
+  FI.vt = setTimeout(async () => {
+    try { const r = await api("/api/film_vorschau", fDaten()); $("f-vorschau").textContent = r.plan.map(x => `${x.alt}\n   → ${x.neu}`).join("\n"); }
+    catch (e) { $("f-vorschau").textContent = "⚠ " + e.message; }
+  }, 250);
+}
+async function fUmbenennen() {
+  const n = FI.erg.dateien.filter(e => e.rolle).length;
+  if (!n || !confirm(t("fFrage", n))) return;
+  try { const r = await mitUmbenennStand(() => api("/api/film_umbenennen", fDaten())); toast(t("fErledigt", r.anzahl)); }
+  catch (e) { toast(e.message, true); }
+}
+async function fRueckgaengig() {
+  if (!confirm(t("frageRueck"))) return;
+  try { const r = await mitUmbenennStand(() => api("/api/film_rueckgaengig", {})); toast(t("fZurueck", r.anzahl)); }
+  catch (e) { toast(e.message, true); }
 }
 // =====================================================================================
 //  .srt auf Knopfdruck

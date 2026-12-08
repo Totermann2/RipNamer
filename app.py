@@ -300,7 +300,7 @@ def ordner_dialog(titel=None, start=None):
 
 def scan_starten(tmdb_id, staffel, ordner):
     with Z.lock:
-        if Z.scan.get("laeuft") or P.status.get("laeuft") or SRT.status.get("laeuft"):
+        if Z.scan.get("laeuft") or P.status.get("laeuft") or SRT.status.get("laeuft") or F.status.get("laeuft"):
             raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
         Z.scan = {"laeuft": True, "schritt": L("Starte …", "Starting …"), "i": 0, "n": 0, "datei": "",
                   "zeilen": [], "fehler": None, "fertig": False, "start": time.time()}
@@ -532,9 +532,150 @@ def _srt_quellen(ordner, ergebnisse, zuordnung):
 #  .srt auf Knopfdruck (liest die ganze Spur – dauert bei Blu-rays übers Netz)
 # --------------------------------------------------------------------------- #
 
+# --------------------------------------------------------------------------- #
+#  Filme (BETA – work in progress, ungetestet)
+# --------------------------------------------------------------------------- #
+
+class FilmZustand:
+    def __init__(self):
+        self.status = {"laeuft": False}
+        self.ordner = None      # Quellordner (Disc)
+        self.film = None
+        self.ergebnis = None
+        self.wurzel = None      # Ordner mit dem Umbenennen-Protokoll (für Rückgängig)
+        self.abbruch = False
+
+
+F = FilmZustand()
+
+
+def film_suchen(q):
+    q = q.strip()
+    m = re.search(r"(tt\d{5,10})", q)
+    if m:
+        treffer = Z.tmdb_noetig()._get(f"/find/{m.group(1)}", external_source="imdb_id").get("movie_results", [])
+    else:
+        treffer = Z.tmdb_noetig()._get("/search/movie", query=q).get("results", [])
+    return [{"id": t["id"], "name": t.get("title"), "original": t.get("original_title"),
+             "jahr": (t.get("release_date") or "")[:4],
+             "bild": BILD + t["poster_path"] if t.get("poster_path") else None,
+             "inhalt": (t.get("overview") or "")[:220]} for t in treffer[:12]]
+
+
+def film_ordner_info(pfad):
+    p = Path(pfad)
+    if not p.is_dir():
+        return {"ok": False, "fehler": L("Ordner nicht gefunden oder nicht erreichbar", "Folder not found or not reachable")}
+    F.ordner = p
+    merker_schreiben(letzter_film_ordner=str(p))
+    ziel = merker_lesen().get("letzter_film_ziel") or str(p.parent)
+    return {"ok": True, "pfad": str(p), "anzahl": len(su.mkv_dateien(p, tiefe=3)), "ziel": ziel}
+
+
+def film_analyse_starten(tmdb_id, ordner):
+    with Z.lock:
+        if Z.scan.get("laeuft") or P.status.get("laeuft") or SRT.status.get("laeuft") or F.status.get("laeuft"):
+            raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
+        F.status = {"laeuft": True, "i": 0, "n": 0, "datei": "", "zeilen": [], "fehler": None, "fertig": False,
+                    "start": time.time()}
+        F.abbruch, F.ergebnis = False, None
+    sprache = getattr(_SPRACHE, "wert", "de")
+    threading.Thread(target=_film_analyse, args=(tmdb_id, Path(ordner), sprache), daemon=True).start()
+
+
+def _film_analyse(tmdb_id, ordner, sprache="de"):
+    _SPRACHE.wert = sprache
+    original_info = su.info
+
+    def info_mit_anzeige(text=""):
+        original_info(text)
+        with Z.lock:
+            F.status["zeilen"] = (F.status["zeilen"] + [str(text)])[-200:]
+
+    su.info = info_mit_anzeige
+    try:
+        su.protokoll_starten(f"UI: movie (BETA) TMDB {tmdb_id}, {ordner}")
+        Z.laden()
+
+        def fortschritt(i, n, name):
+            with Z.lock:
+                F.status.update(i=i, n=n, datei=name)
+
+        F.ordner = ordner
+        F.ergebnis = su.film_analysieren(Z.cfg, Z.tmdb_noetig(), tmdb_id, ordner, fortschritt=fortschritt,
+                                         abbrechen=lambda: F.abbruch)
+        F.film = F.ergebnis["film"]
+        with Z.lock:
+            F.status.update(fertig=True, dauer=round(time.time() - F.status["start"], 1))
+    except BaseException as e:
+        su.log(traceback.format_exc())
+        with Z.lock:
+            F.status.update(fehler=str(e) or e.__class__.__name__)
+    finally:
+        su.info = original_info
+        with Z.lock:
+            F.status["laeuft"] = False
+
+
+def film_json():
+    if not F.ergebnis:
+        return None
+    return {"film": F.ergebnis["film"], "hinweise": F.ergebnis["hinweise"], "ordner": str(F.ordner),
+            "dateien": [{"datei": su.relativ(F.ordner, e["datei"]), "dauer": e["dauer"], "rolle": e["rolle"],
+                         "score": e["score"], "hinweis": e["hinweis"]} for e in F.ergebnis["dateien"]],
+            "editionen": list(su.FILM_EDITIONEN)}
+
+
+def _film_plan(daten):
+    if not F.ergebnis or not F.ordner:
+        raise RuntimeError(L("Erst analysieren.", "Analyse first."))
+    zuordnung = {}
+    for z in daten.get("zuordnung") or []:
+        d = (F.ordner / z["datei"]).resolve()
+        if F.ordner.resolve() not in d.parents:
+            raise RuntimeError(L("Ungültige Datei.", "Invalid file."))
+        zuordnung[F.ordner / z["datei"]] = z.get("rolle") or None
+    ziel = (daten.get("ziel") or "").strip() or str(F.ordner.parent)
+    film = dict(F.film)
+    if daten.get("titel"):
+        film["titel"] = daten["titel"]
+    return su.film_plan(F.ordner, ziel, film, zuordnung, (daten.get("edition") or "").strip() or None), ziel
+
+
+def film_vorschau(daten):
+    (wurzel, plan), _ = _film_plan(daten)
+    return [{"alt": su.relativ(wurzel, d), "neu": z} for d, z in plan]
+
+
+def film_umbenennen(daten):
+    if F.status.get("laeuft"):
+        raise RuntimeError(L("Bitte warten, bis die Analyse fertig ist.", "Please wait until the analysis is done."))
+    (wurzel, plan), ziel = _film_plan(daten)
+    if not Path(ziel).is_dir():
+        raise RuntimeError(L("Zielordner nicht gefunden.", "Target folder not found."))
+    su.protokoll_starten(f"UI: movie (BETA) rename in {wurzel}")
+    # nie den Eingangsordner (z. B. „Nicht Sortiert“) oder den Filme-Ordner selbst als „leer“ entfernen
+    F.behalten = {Path(ziel), F.ordner.parent}
+    erledigt = su.umbenennen_ausfuehren(wurzel, plan, behalten=F.behalten)
+    F.wurzel = wurzel
+    merker_schreiben(letzter_film_ziel=ziel)
+    return erledigt
+
+
+def film_rueckgaengig():
+    if not F.wurzel or not su.undo_log(F.wurzel):
+        raise RuntimeError(L("Nichts zum Rückgängigmachen.", "Nothing to undo."))
+    import csv
+    with open(su.undo_log(F.wurzel), newline="", encoding="utf-8") as f:
+        n = len(list(csv.DictReader(f, delimiter=";")))
+    su.rueckgaengig(F.wurzel, behalten=getattr(F, "behalten", ()))
+    return n
+
+
 UMBENENN_SPERRE = threading.Lock()
 UMBENENN_PFADE = {"/api/umbenennen", "/api/rueckgaengig", "/api/pruef_korrigieren", "/api/pruef_rueckgaengig",
-                  "/api/pruef_ausfuehren", "/api/pruef_aussortieren", "/api/pruef_aussortiert_loeschen"}
+                  "/api/pruef_ausfuehren", "/api/pruef_aussortieren", "/api/pruef_aussortiert_loeschen",
+                  "/api/film_umbenennen", "/api/film_rueckgaengig"}
 
 
 class SrtAuftrag:
@@ -1512,6 +1653,17 @@ class Handler(BaseHTTPRequestHandler):
                 s["ergebnisse"] = ergebnisse_json() if s.get("fertig") else []
                 s["lese_stand"] = sorted(su.LESE_STAND.items()) if s.get("laeuft") else []
                 self._antwort(s)
+            elif url.path == "/api/film_suche":
+                self._antwort(film_suchen(q.get("q", "")))
+            elif url.path == "/api/film_status":
+                with Z.lock:
+                    s = dict(F.status)
+                if s.get("start"):
+                    s["laufzeit"] = round(s.get("dauer") or (time.time() - s["start"]), 1)
+                s["zeilen"] = s.get("zeilen", [])[-60:]
+                s["lese_stand"] = sorted(su.LESE_STAND.items()) if s.get("laeuft") else []
+                s["ergebnis"] = film_json() if s.get("fertig") else None
+                self._antwort(s)
             elif url.path == "/api/umbenenn_stand":
                 self._antwort(dict(su.UMBENENN_STAND))
             elif url.path == "/api/srt_status":
@@ -1696,6 +1848,30 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/pruef_ausnahme":
                 pruef_ausnahme(daten["datei"], bool(daten.get("an", True)))
                 self._antwort({"ok": True, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/film_ordner_dialog":
+                pfad = ordner_dialog(L("Ordner der Film-Disc wählen", "Choose the folder of the movie disc"),
+                                     merker_lesen().get("letzter_film_ordner"))
+                self._antwort(film_ordner_info(pfad) if pfad else {"ok": False, "abgebrochen": True})
+            elif self.path == "/api/film_ordner":
+                self._antwort(film_ordner_info(daten["pfad"]))
+            elif self.path == "/api/film_ziel_dialog":
+                pfad = ordner_dialog(L("Zielordner für Filme wählen (z. B. …\\Media\\Movies)",
+                                       "Choose the movies folder (e.g. …\\Media\\Movies)"),
+                                     merker_lesen().get("letzter_film_ziel"))
+                self._antwort({"ok": bool(pfad), "pfad": pfad})
+            elif self.path == "/api/film_analyse":
+                film_analyse_starten(int(daten["id"]), daten["ordner"])
+                self._antwort({"ok": True})
+            elif self.path == "/api/film_abbrechen":
+                F.abbruch = True
+                self._antwort({"ok": True})
+            elif self.path == "/api/film_vorschau":
+                self._antwort({"plan": film_vorschau(daten)})
+            elif self.path == "/api/film_umbenennen":
+                erledigt = film_umbenennen(daten)
+                self._antwort({"ok": True, "anzahl": len(erledigt)})
+            elif self.path == "/api/film_rueckgaengig":
+                self._antwort({"ok": True, "anzahl": film_rueckgaengig()})
             elif self.path == "/api/srt_erstellen":
                 srt_starten("pruefen" if daten.get("art") == "pruefen" else "umbenennen")
                 self._antwort({"ok": True})

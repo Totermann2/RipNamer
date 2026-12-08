@@ -2051,6 +2051,195 @@ class OpenSubtitles:
 
 
 # --------------------------------------------------------------------------- #
+#  Filme (BETA – work in progress, ungetestet)
+# --------------------------------------------------------------------------- #
+# Bei Filmen ist meist klar, welcher Film es ist – schwierig ist nur, welche Datei der Disc der Hauptfilm ist.
+# 1. Länge mit der TMDB-Laufzeit vergleichen. 2. Bei mehreren passenden Titeln (Playlist-Tricks auf Blu-rays)
+# den Anfang der Untertitel mit einem heruntergeladenen Film-Untertitel vergleichen. 3. Alles andere -> extras/.
+# Benennung nach Jellyfin: „Titel (Jahr) [tmdbid-X]/Titel (Jahr) [tmdbid-X].mkv“, Fassung als „… - Extended“.
+
+FILM_TOLERANZ_MIN = 5          # so viele Minuten darf der Hauptfilm von der TMDB-Laufzeit abweichen (mind.)
+FILM_TOLERANZ_ANTEIL = 0.06    # … oder so viel Prozent der Laufzeit, je nachdem, was größer ist
+FILM_EDITIONEN = ("Extended", "Director's Cut", "Theatrical", "Unrated", "Uncut", "Remastered")
+
+
+def film_name(titel, jahr, tmdb_id=None, edition=None):
+    """(Ordnername, Dateiname ohne Endung) nach Jellyfin: „Titel (Jahr) [tmdbid-X]“, Fassung als „ - Extended“."""
+    ordner = serienordner_name(titel, jahr, tmdb_id)
+    datei = ordner + (f" - {dateiname_sauber(edition)}" if edition else "")
+    return ordner, datei
+
+
+def film_untertitel(cfg, tmdb_id, sprache):
+    """Ein Vergleichs-Untertitel für den ganzen Film (SubDL, sonst OpenSubtitles). Zwischengespeichert.
+    Gibt den Text (ohne Zeiten) oder None zurück."""
+    ordner = CACHE_ORDNER / "subs" / "film"
+    ordner.mkdir(parents=True, exist_ok=True)
+    pfad = ordner / f"{tmdb_id}_{sprache}.srt"
+    if pfad.exists():
+        return srt_zu_text(pfad.read_text(encoding="utf-8"))
+    k = lambda abschnitt, feld: cfg.get(abschnitt, feld, fallback="").strip()
+    roh = None
+    if k("subdl", "api_key"):
+        try:
+            info("  SubDL: searching movie subtitle ...")
+            d = requests.get("https://api.subdl.com/api/v1/subtitles",
+                             params={"api_key": k("subdl", "api_key"), "tmdb_id": tmdb_id, "type": "movie",
+                                     "languages": sprache.upper(), "subs_per_page": 10}, timeout=30).json()
+            for sub in (d.get("subtitles") or [])[:3]:
+                if not sub.get("url"):
+                    continue
+                z = requests.get("https://dl.subdl.com" + sub["url"], timeout=60)
+                if z.status_code == 429:
+                    info("  SubDL: download limit reached")
+                    break
+                z.raise_for_status()
+                archiv = zipfile.ZipFile(io.BytesIO(z.content))
+                srts = sorted((n for n in archiv.namelist() if n.lower().endswith(".srt")),
+                              key=lambda n: -archiv.getinfo(n).file_size)
+                if srts:
+                    roh = lese_textdatei(archiv.read(srts[0]))
+                    break
+        except Exception as e:
+            info(f"  SubDL error: {ohne_schluessel(e)}")
+    if roh is None and k("opensubtitles", "api_key"):
+        try:
+            info("  OpenSubtitles: searching movie subtitle ...")
+            os_client = OpenSubtitles(k("opensubtitles", "api_key"), k("opensubtitles", "username"),
+                                      k("opensubtitles", "password"))
+            os_client.login()
+            r = os_client.s.get(os_client.basis + "/subtitles", params={"tmdb_id": tmdb_id, "languages": sprache},
+                                timeout=30)
+            r.raise_for_status()
+            beste = None
+            for eintrag in r.json().get("data", []):
+                a = eintrag.get("attributes", {})
+                if not a.get("files"):
+                    continue
+                wert = (0 if a.get("ai_translated") or a.get("machine_translated") else 1, a.get("download_count", 0))
+                if beste is None or wert > beste[0]:
+                    beste = (wert, a["files"][0]["file_id"])
+            if beste:
+                r = os_client.s.post(os_client.basis + "/download", json={"file_id": beste[1]}, timeout=30)
+                if r.ok and r.json().get("link"):
+                    roh = lese_textdatei(requests.get(r.json()["link"], timeout=60).content)
+                else:
+                    info(f"  OpenSubtitles: download failed ({r.status_code})")
+        except Exception as e:
+            info(f"  OpenSubtitles error: {ohne_schluessel(e)}")
+    if not roh:
+        info("  No movie subtitle found – choosing by length only")
+        return None
+    pfad.write_text(roh, encoding="utf-8")
+    return srt_zu_text(roh)
+
+
+def film_analysieren(cfg, tmdb, tmdb_id, ordner, fortschritt=None, abbrechen=None):
+    """BETA: Welche Datei im Ordner ist der Hauptfilm? Gibt {film, dateien, hinweise} zurück.
+    dateien: [{datei, dauer, rolle ('film'/'extra'), score, hinweis}]"""
+    abbrechen = abbrechen or (lambda: False)
+    ordner = Path(ordner)
+    d = tmdb._get(f"/movie/{tmdb_id}")
+    titel = d.get("title") or d.get("original_title") or f"Film {tmdb_id}"
+    jahr = (d.get("release_date") or "")[:4] or None
+    laufzeit = d.get("runtime") or None
+    film = {"id": tmdb_id, "titel": titel, "jahr": jahr, "laufzeit": laufzeit, "imdb": d.get("imdb_id")}
+    info(f"Movie (BETA): {titel} ({jahr or '?'}), TMDB runtime {laufzeit or '?'} min")
+    dateien = mkv_dateien(ordner, tiefe=3)
+    leser = MkvLeser(cfg)
+    eintraege, hinweise = [], []
+    for i, datei in enumerate(dateien, 1):
+        e = {"datei": datei, "dauer": 0.0, "rolle": "extra", "score": None, "hinweis": ""}
+        try:
+            e["meta"] = leser.untersuchen(datei)
+            e["dauer"] = round(leser.dauer_minuten(e["meta"]), 1)
+        except Exception as ex:
+            e["hinweis"] = f"Fehler: {ex}"
+        eintraege.append(e)
+        if fortschritt:
+            fortschritt(i, len(dateien), datei.name)
+    if not eintraege:
+        return {"film": film, "dateien": [], "hinweise": ["keine_dateien"]}
+    lang = sorted(eintraege, key=lambda e: -e["dauer"])
+    if laufzeit:
+        toleranz = max(FILM_TOLERANZ_MIN, FILM_TOLERANZ_ANTEIL * laufzeit)
+        kandidaten = [e for e in eintraege if abs(e["dauer"] - laufzeit) <= toleranz]
+        if not kandidaten:   # z. B. Extended-Fassung: deutlich länger als die Kinofassung
+            kandidaten = [e for e in eintraege if e["dauer"] >= 0.8 * laufzeit][:3]
+            if kandidaten:
+                hinweise.append("keine_passende_laenge")
+    else:
+        kandidaten = []
+    if not kandidaten:
+        kandidaten = lang[:1]
+        hinweise.append("nach_laenge")
+    if len(kandidaten) > 1 and not abbrechen():
+        info(f"  {len(kandidaten)} titles have the right length – comparing subtitles ...")
+        ref = film_untertitel(cfg, tmdb_id, leser.sprache)
+        if ref:
+            ref_bg = bigramme(ref)
+            for e in kandidaten:
+                if abbrechen():
+                    break
+                try:
+                    text, _ = leser.text_lesen(e["datei"], e["meta"], lambda t: (True, ""))
+                    e["score"] = round(aehnlichkeit(bigramme(text), ref_bg), 4)
+                    info(f"    {e['datei'].name}: {e['dauer']:.0f} min, {e['score']:.0%} like the movie subtitle")
+                except Exception as ex:
+                    e["hinweis"] = str(ex)[:200]
+            mit = sorted((e for e in kandidaten if e["score"] is not None), key=lambda e: -e["score"])
+            if mit:
+                if len(mit) > 1 and mit[0]["score"] - mit[1]["score"] < 0.05:
+                    hinweise.append("mehrere_aehnlich")   # z. B. gleiche Szenen, andere Reihenfolge (Playlist)
+                kandidaten = mit + [e for e in kandidaten if e["score"] is None]
+        else:
+            hinweise.append("kein_untertitel")
+            # ohne Vergleich: der Titel, der der Laufzeit am nächsten ist
+            kandidaten.sort(key=lambda e: abs(e["dauer"] - laufzeit) if laufzeit else -e["dauer"])
+        if "mehrere_aehnlich" in hinweise or "kein_untertitel" in hinweise:
+            hinweise.append("bitte_pruefen")
+    haupt = kandidaten[0]
+    haupt["rolle"] = "film"
+    if laufzeit and haupt["dauer"] - laufzeit > 8:
+        hinweise.append("laenger")   # vermutlich Extended / Director's Cut
+    for e in eintraege:
+        e.pop("meta", None)
+        if e is not haupt and e in kandidaten:
+            e["hinweis"] = e["hinweis"] or "gleich lang wie der Film"
+    info(f"  Main movie: {haupt['datei'].name} ({haupt['dauer']:.0f} min)")
+    return {"film": film, "dateien": eintraege, "hinweise": hinweise}
+
+
+def film_plan(quelle, ziel, film, zuordnung, edition=None):
+    """zuordnung: {Datei (Path): 'film' | 'extra' | None}. Gibt (wurzel, plan) für umbenennen_ausfuehren zurück.
+    Hauptfilm -> <ziel>/<Titel (Jahr) [tmdbid]>/<…>.mkv, Extras -> <…>/extras/<alter Name>."""
+    quelle, ziel = Path(quelle), Path(ziel)
+    try:
+        wurzel = Path(os.path.commonpath([str(quelle), str(ziel)]))
+    except ValueError:
+        raise RuntimeError("Quell- und Zielordner müssen auf demselben Laufwerk bzw. derselben Freigabe liegen.")
+    ordnername, dateiname = film_name(film["titel"], film.get("jahr"), film.get("id"), edition)
+    basis = ziel / ordnername
+    filme = [d for d, r in zuordnung.items() if r == "film"]
+    if len(filme) != 1:
+        raise RuntimeError("Bitte genau eine Datei als Hauptfilm wählen.")
+    plan, belegt = [], set()
+    for d, rolle in zuordnung.items():
+        if rolle == "film":
+            z = basis / (dateiname + d.suffix)
+        elif rolle == "extra":
+            name = d.name
+            if name.lower() in belegt:   # gleicher Name auf CD1 und CD2
+                name = f"{d.parent.name} - {name}"
+            z = basis / EXTRAS_ORDNER / name
+        else:
+            continue
+        belegt.add(z.name.lower())
+        plan.append((d, relativ(wurzel, z)))
+    return wurzel, plan
+
+
+# --------------------------------------------------------------------------- #
 #  Umbenennen / Rückgängig
 # --------------------------------------------------------------------------- #
 
@@ -2062,7 +2251,7 @@ def undo_log(ordner):
     return None
 
 
-def rueckgaengig(ordner):
+def rueckgaengig(ordner, behalten=()):
     ordner = Path(ordner)
     log_datei = undo_log(ordner)
     if not log_datei:
@@ -2103,7 +2292,7 @@ def rueckgaengig(ordner):
             tmp.rename(alt)
             geleert.append(neu.parent)
             info(f"  {relativ(ordner, neu)}  ->  {relativ(ordner, alt)}")
-    leere_ordner_entfernen(ordner, geleert)
+    leere_ordner_entfernen(ordner, geleert, behalten)
     for g in {Path(g) for g in geleert if Path(g).name == SPECIALS_ORDNER}:   # leeren Season 00 wieder weg
         try:
             g.rmdir()
@@ -2349,12 +2538,14 @@ def ziel_relativ(ordner, datei, aktion, serienname, staffel, episoden, folgen_in
     return name if folgen_in_staffelordner else "/".join(unter + [name])
 
 
-def leere_ordner_entfernen(ordner, kandidaten):
-    """Entfernt nur LEERE Unterordner (z. B. CD1 nach dem Verschieben), nie den Staffelordner selbst."""
+def leere_ordner_entfernen(ordner, kandidaten, behalten=()):
+    """Entfernt nur LEERE Unterordner (z. B. CD1 nach dem Verschieben), nie den Staffelordner selbst
+    und nie einen Ordner aus behalten (z. B. „Nicht Sortiert“ oder den Filme-Ordner)."""
     ordner = Path(ordner).resolve()
+    behalten = {Path(b).resolve() for b in behalten}
     for k in sorted({Path(k) for k in kandidaten}, key=lambda x: -len(x.parts)):
         k = k.resolve()
-        while k != ordner and ordner in k.parents:
+        while k != ordner and ordner in k.parents and k not in behalten:
             try:
                 k.rmdir()  # klappt nur, wenn der Ordner leer ist
                 info(f"  removed empty folder: {k.relative_to(ordner).as_posix()}")
@@ -4333,7 +4524,7 @@ class _OrdnerInhalt:
                 and x != datei.name]
 
 
-def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt", fortschritt=None):
+def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt", fortschritt=None, behalten=()):
     """plan: [(alte_datei: Path, ziel: str relativ zum Staffelordner, darf Unterordner enthalten)].
     Benennt über temporäre Namen um (damit getauschte Namen funktionieren), legt Zielordner an,
     entfernt danach leer gewordene CD-Ordner und schreibt rename_log.csv (relative Pfade).
@@ -4441,7 +4632,7 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt", f
             w.writerow(["", relativ(ordner, srt), zeit])
             info(f"  + {relativ(ordner, srt)}")
     melden("aufraeumen", 0, 0)
-    leere_ordner_entfernen(ordner, [d.parent for d, _ in ziele])
+    leere_ordner_entfernen(ordner, [d.parent for d, _ in ziele], behalten)
     if blockierer:
         ignore_anlegen(ordner)
     UMBENENN_STAND.clear()

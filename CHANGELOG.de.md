@@ -7,6 +7,7 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
 ## 1.12 – noch nicht veröffentlicht
 
 ### Neu
+- **🎬 Filme (BETA – Work in Progress, ungetestet, auf eigene Gefahr)**: neuer Reiter zum Einsortieren von Film-Discs. Findet den Hauptfilm über die Länge im Vergleich zur TMDB-Laufzeit; passen mehrere Titel (Blu-ray-Playlist-Tricks), wird der Anfang ihrer Untertitel mit einem Film-Untertitel von SubDL/OpenSubtitles verglichen. Alles andere kommt nach `extras/`. Benennung nach Jellyfin: `Titel (Jahr) [tmdbid-X]/Titel (Jahr) [tmdbid-X].mkv`, eine Fassung (Extended, Director's Cut …) kann als ` - Extended` dazu. Vorschau vor dem Umbenennen, Rückgängig geht. Noch mit keiner echten Disc getestet.
 - **Knopf 📝 .srt erstellen**: Der Scan liest nicht mehr jede erkannte Folge komplett, nur um eine .srt zu speichern. Eine .srt wird nur noch automatisch übernommen, wenn der Scan die Datei ohnehin ganz gelesen hat. Für alle Folgen gibt es den neuen Knopf **📝 .srt erstellen** (Umbenennen und Prüfen): Er liest die Spur einmal ganz, legt `Name.en.srt` neben die Folge und überspringt Folgen, die schon eine haben. Beim Umbenennen wandert die .srt mit.
 - **Fortschrittsbalken beim Umbenennen**: Umbenennen, Rückgängig und „Fertig“ beim Prüfen zeigen ein Fortschrittsfenster, damit man sieht, dass etwas passiert. Ein zweiter Klick startet keinen zweiten Durchgang mehr.
 
