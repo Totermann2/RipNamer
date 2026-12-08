@@ -532,6 +532,11 @@ def _srt_quellen(ordner, ergebnisse, zuordnung):
 #  .srt auf Knopfdruck (liest die ganze Spur – dauert bei Blu-rays übers Netz)
 # --------------------------------------------------------------------------- #
 
+UMBENENN_SPERRE = threading.Lock()
+UMBENENN_PFADE = {"/api/umbenennen", "/api/rueckgaengig", "/api/pruef_korrigieren", "/api/pruef_rueckgaengig",
+                  "/api/pruef_ausfuehren", "/api/pruef_aussortieren", "/api/pruef_aussortiert_loeschen"}
+
+
 class SrtAuftrag:
     def __init__(self):
         self.status = {"laeuft": False}
@@ -1506,6 +1511,8 @@ class Handler(BaseHTTPRequestHandler):
                 s["ergebnisse"] = ergebnisse_json() if s.get("fertig") else []
                 s["lese_stand"] = sorted(su.LESE_STAND.items()) if s.get("laeuft") else []
                 self._antwort(s)
+            elif url.path == "/api/umbenenn_stand":
+                self._antwort(dict(su.UMBENENN_STAND))
             elif url.path == "/api/srt_status":
                 with Z.lock:
                     s = dict(SRT.status)
@@ -1554,6 +1561,20 @@ class Handler(BaseHTTPRequestHandler):
             self._fehler(e)
 
     def do_POST(self):
+        # Umbenennen darf nur einmal gleichzeitig laufen (z. B. Doppelklick, während das Netz noch arbeitet)
+        sperre = self.path in UMBENENN_PFADE
+        if sperre and not UMBENENN_SPERRE.acquire(blocking=False):
+            self._sprache_setzen()
+            return self._fehler(RuntimeError(L("Es wird gerade schon umbenannt – bitte warten.",
+                                               "Renaming is already in progress – please wait.")), 409)
+        try:
+            self._post()
+        finally:
+            if sperre:
+                su.UMBENENN_STAND.clear()
+                UMBENENN_SPERRE.release()
+
+    def _post(self):
         self._sprache_setzen()
         if not self._host_ok():
             return self._fehler("nicht erlaubt", 403)

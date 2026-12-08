@@ -6,11 +6,15 @@ All notable changes to RipNamer. The version number is stored as `VERSION` in `r
 
 ## 1.12 – unreleased
 
+### Added
+- **Progress bar while renaming**: renaming, undo and “Done” in Check show a progress window, so you can see that something is happening. Clicking twice no longer starts a second run.
+
 ### Changed
 - **Faster, same accuracy**:
   - The cache of recognised subtitles now survives renaming and moving: it is keyed by the file content (size, date, first 64 KB) instead of the path. Checking a series right after renaming it no longer reads everything again. Existing cache entries are taken over automatically.
   - Quick mode continues reading after the first 3 minutes instead of starting from the beginning again (Blu-ray subtitles).
   - `mkvmerge` is asked only once per file and run.
+  - Renaming over the network starts much sooner: each folder is listed once instead of asking the NAS about every single file.
   - The scan no longer reads every recognised episode completely just to save a .srt. A .srt is only taken over automatically when the scan read the whole file anyway. For all episodes there is a new button **📝 Create .srt** (Rename and Check): it reads the whole track once, saves `Name.en.srt` next to the episode and skips episodes that already have one. Renaming takes the .srt along.
 - **Start file renamed**: `start.bat` is now `RipNamer.bat`, the program core `series_renamer.py` is now `ripnamer.py` (command line: `python ripnamer.py …`). The old project name no longer appears anywhere. When updating an existing folder you can delete the old `start.bat` and `series_renamer.py`.
 

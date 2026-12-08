@@ -4166,31 +4166,76 @@ def begleitdateien(datei):
         return []
 
 
-def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
+UMBENENN_STAND = {}   # Fortschritt des laufenden Umbenennens (für die Oberfläche)
+
+
+def _pfad_schluessel(p):
+    """Vergleichsschlüssel für Pfade ohne Zugriff aufs Netz (resolve() öffnet jede Datei – auf SMB langsam)."""
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
+class _OrdnerInhalt:
+    """Liest jeden Ordner nur einmal (ein Verzeichnis-Listing statt einer Netzwerk-Abfrage pro Datei)."""
+    def __init__(self):
+        self.inhalt = {}
+
+    def namen(self, ordner):
+        k = _pfad_schluessel(ordner)
+        if k not in self.inhalt:
+            try:
+                with os.scandir(ordner) as it:
+                    self.inhalt[k] = [(x.name, x.is_file()) for x in it]
+            except OSError:
+                self.inhalt[k] = []
+        return self.inhalt[k]
+
+    def gibt_es(self, pfad):
+        pfad = Path(pfad)
+        n = os.path.normcase(pfad.name)
+        return any(os.path.normcase(x) == n for x, _ in self.namen(pfad.parent))
+
+    def begleiter(self, datei):
+        datei = Path(datei)
+        stamm = datei.stem.lower() + "."
+        return [datei.parent / x for x, ist_datei in self.namen(datei.parent)
+                if ist_datei and x.lower().startswith(stamm) and Path(x).suffix.lower() in BEGLEIT_ENDUNGEN
+                and x != datei.name]
+
+
+def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt", fortschritt=None):
     """plan: [(alte_datei: Path, ziel: str relativ zum Staffelordner, darf Unterordner enthalten)].
     Benennt über temporäre Namen um (damit getauschte Namen funktionieren), legt Zielordner an,
     entfernt danach leer gewordene CD-Ordner und schreibt rename_log.csv (relative Pfade).
     Untertitel neben einer Datei ("Name.en.srt") wandern mit. untertitel: {alte_datei: .srt im Zwischenspeicher}
     – wird nach dem Umbenennen als "Neuer Name.en.srt" neben die Folge gelegt (im Protokoll ohne alten Namen,
-    "Rückgängig" löscht sie wieder)."""
+    "Rückgängig" löscht sie wieder). fortschritt(schritt, i, n) meldet den Stand ("pruefen"/"umbenennen")."""
+    def melden(schritt, i, n):
+        UMBENENN_STAND.update(schritt=schritt, i=i, n=n)
+        if fortschritt:
+            fortschritt(schritt, i, n)
+
     ordner = Path(ordner)
-    untertitel = {Path(k).resolve(): v for k, v in (untertitel or {}).items() if v}
+    sk = _pfad_schluessel
+    oi = _OrdnerInhalt()
+    melden("pruefen", 0, len(plan))
+    untertitel = {sk(k): v for k, v in (untertitel or {}).items() if v}
     # Wert: Pfad oder (Pfad, Endung) – die Endung folgt der Sprache, die wirklich gelesen wurde
     untertitel = {k: (v if isinstance(v, (tuple, list)) else (v, srt_endung)) for k, v in untertitel.items()}
-    neue_srt = [(Path(untertitel[Path(d).resolve()][0]), ordner / z, untertitel[Path(d).resolve()][1])
-                for d, z in plan if Path(d).resolve() in untertitel]
+    neue_srt = [(Path(untertitel[sk(d)][0]), ordner / z, untertitel[sk(d)][1])
+                for d, z in plan if sk(d) in untertitel]
     ziele = [(Path(d), ordner / z) for d, z in plan]
-    ziele = [(d, z) for d, z in ziele if d.resolve() != z.resolve()]
+    ziele = [(d, z) for d, z in ziele if sk(d) != sk(z)]
     pfade = [relativ(ordner, z).lower() for _, z in ziele]
     if len(set(pfade)) != len(pfade):
         raise RuntimeError("Doppelte Ziele – zwei Dateien sollen denselben Namen bekommen.")
-    quellen = {d.resolve() for d, _ in ziele}
+    quellen = {sk(d) for d, _ in ziele}
     blockierer = []
-    for d, ziel in ziele:
-        if not d.exists():
+    for nr, (d, ziel) in enumerate(ziele, 1):
+        if not oi.gibt_es(d):
             raise RuntimeError(f"Datei fehlt: {relativ(ordner, d)}")
-        if ziel.exists() and ziel.resolve() not in quellen:
+        if oi.gibt_es(ziel) and sk(ziel) not in quellen:
             blockierer.append(ziel)
+        melden("pruefen", nr, len(ziele))
     # Eine vorhandene Datei, die schon so heißt und nicht selbst umbenannt wird (z. B. eine ältere Sicherung
     # derselben Folge), kommt nach _aussortiert – im selben Durchgang, also mit „Rückgängig“ umkehrbar.
     belegt = set()
@@ -4207,23 +4252,24 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
         info(f"  {relativ(ordner, b)} already has this name – moving it to {AUSSORTIERT_ORDNER}")
         ziele.insert(0, (b, ziel))
     # Untertitel-Dateien neben den Videos ziehen mit um
-    quellen = {d.resolve() for d, _ in ziele}
+    quellen = {sk(d) for d, _ in ziele}
     begleiter = []
     for d, ziel in ziele:
-        for b in begleitdateien(d):
-            if b.resolve() not in quellen:
+        for b in oi.begleiter(d):
+            if sk(b) not in quellen:
                 begleiter.append((b, ziel.with_name(ziel.stem + b.name[len(d.stem):])))
-    alle_quellen = quellen | {b.resolve() for b, _ in begleiter}
+    alle_quellen = quellen | {sk(b) for b, _ in begleiter}
     nur_begleiter = set()   # mitwandernde Untertitel: im Protokoll, aber nicht im Rückgabewert   # getauschte Folgen: Untertitel tauschen mit
-    ziel_pfade = {z.resolve() for _, z in ziele}
+    ziel_pfade = {sk(z) for _, z in ziele}
     for b, b_ziel in begleiter:
-        if (b_ziel.exists() and b_ziel.resolve() not in alle_quellen) or b_ziel.resolve() in ziel_pfade:
+        if (oi.gibt_es(b_ziel) and sk(b_ziel) not in alle_quellen) or sk(b_ziel) in ziel_pfade:
             info(f"  {relativ(ordner, b)} stays – {b_ziel.name} already exists")
             continue
         ziele.append((b, b_ziel))
-        ziel_pfade.add(b_ziel.resolve())
+        ziel_pfade.add(sk(b_ziel))
         nur_begleiter.add(b)
     if not ziele and not neue_srt:
+        UMBENENN_STAND.clear()
         return []
     log_datei = ordner / LOG_NAME
     neu_log = not log_datei.exists()
@@ -4234,13 +4280,19 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
             w.writerow(["alt", "neu", "zeit"])
         zeit = time.strftime("%Y-%m-%d %H:%M:%S")  # gleiche Zeit für den ganzen Durchgang (für Rückgängig)
         zwischen = []
+        gesamt = 2 * len(ziele)
         for i, (d, ziel) in enumerate(ziele):
             tmp = d.with_name(f"{TMP_PREFIX}{i}_{d.name}")
             d.rename(tmp)
             zwischen.append((d, tmp, ziel))
-        for d, tmp, ziel in zwischen:
-            ziel.parent.mkdir(parents=True, exist_ok=True)
+            melden("umbenennen", i + 1, gesamt)
+        angelegt = set()
+        for nr, (d, tmp, ziel) in enumerate(zwischen, len(ziele) + 1):
+            if sk(ziel.parent) not in angelegt:
+                ziel.parent.mkdir(parents=True, exist_ok=True)
+                angelegt.add(sk(ziel.parent))
             tmp.rename(ziel)
+            melden("umbenennen", nr, gesamt)
             alt_rel, neu_rel = relativ(ordner, d), relativ(ordner, ziel)
             w.writerow([alt_rel, neu_rel, zeit])
             info(f"  {alt_rel} -> {neu_rel}")
@@ -4257,9 +4309,11 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
                 continue
             w.writerow(["", relativ(ordner, srt), zeit])
             info(f"  + {relativ(ordner, srt)}")
+    melden("aufraeumen", 0, 0)
     leere_ordner_entfernen(ordner, [d.parent for d, _ in ziele])
     if blockierer:
         ignore_anlegen(ordner)
+    UMBENENN_STAND.clear()
     return erledigt
 
 

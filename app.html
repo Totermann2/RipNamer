@@ -137,6 +137,9 @@
   footer .d { display: flex; gap: 6px; align-items: baseline; }
   footer .d b { font-size: 12px; }
   footer .rest-gut { color: var(--ok); } footer .rest-knapp { color: var(--warn); } footer .rest-leer { color: var(--schlecht); }
+  .umb-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .umb-box { background: var(--panel); border: 1px solid var(--rand); border-radius: 10px; padding: 18px 22px; width: min(460px, 90vw); }
+  .umb-box .balken { margin-top: 12px; height: 10px; }
   .toast { position: fixed; right: 24px; bottom: 70px; background: var(--panel2); border: 1px solid var(--rand);
            border-left: 4px solid var(--ok); padding: 12px 16px; border-radius: 8px; max-width: 420px; display: none; z-index: 9; }
   .toast.fehler { border-left-color: var(--schlecht); }
@@ -467,6 +470,7 @@
 
 <footer id="kontingent"></footer>
 <div class="toast" id="toast"></div>
+<div class="umb-overlay versteckt" id="umb-overlay"><div class="umb-box"><div id="umb-text"></div><div class="balken"><div id="umb-balken"></div></div></div></div>
 <script>
 // =====================================================================================
 //  Übersetzungen / translations
@@ -553,6 +557,7 @@ const TEXTE = {
     textEigen: u => `Eigener Untertitel (von der Disc${u === "ganz" ? ", ganze Datei" : u ? `, erste ${u} min` : ""})`,
     textReferenz: "Heruntergeladen:", textKeinEigen: "Noch nicht gelesen (kein Zwischenspeicher) – bitte einmal scannen/prüfen.",
     textKeineRef: "Für diese Folge gibt es keinen heruntergeladenen Untertitel.",
+    umbStart: "Starte … (Netzwerkordner werden gelesen)", umbSchritt: { pruefen: "Prüfe Dateien und Ziele", umbenennen: "Benenne um", aufraeumen: "Räume leere Ordner auf" },
     srtMarke: "📝 .srt", srtTitel: "Neben dieser Folge liegt (bzw. landet beim Umbenennen) eine .srt mit den erkannten Untertiteln",
     srtKnopf: "📝 .srt erstellen", srtKnopfTitel: "Liest die ganze Untertitelspur jeder erkannten Folge und legt sie als .srt daneben. Folgen mit .srt werden übersprungen. Dauert bei Blu-rays übers Netz eine Weile.",
     srtAbbrechen: "■ .srt abbrechen", srtFrage: n => `Für ${n} Folgen die ganze Untertitelspur lesen und als .srt daneben legen?\n\nFolgen, neben denen schon eine .srt liegt, werden übersprungen. Das kann bei Blu-rays übers Netz länger dauern.`,
@@ -786,6 +791,7 @@ const TEXTE = {
     textEigen: u => `Own subtitle (from the disc${u === "ganz" ? ", whole file" : u ? `, first ${u} min` : ""})`,
     textReferenz: "Downloaded:", textKeinEigen: "Not read yet (nothing cached) – please scan/check once.",
     textKeineRef: "There is no downloaded subtitle for this episode.",
+    umbStart: "Starting … (reading network folders)", umbSchritt: { pruefen: "Checking files and targets", umbenennen: "Renaming", aufraeumen: "Removing empty folders" },
     srtMarke: "📝 .srt", srtTitel: "A .srt with the recognised subtitles is next to this episode (or will be when renaming)",
     srtKnopf: "📝 Create .srt", srtKnopfTitel: "Reads the whole subtitle track of every recognised episode and saves it as .srt next to it. Episodes that already have a .srt are skipped. Takes a while for Blu-rays over the network.",
     srtAbbrechen: "■ Cancel .srt", srtFrage: n => `Read the whole subtitle track of ${n} episodes and save it as .srt next to them?\n\nEpisodes that already have a .srt are skipped. This can take a while for Blu-rays over the network.`,
@@ -1462,7 +1468,7 @@ async function umbenennen() {
   const nEx = liste.filter(x => x.ep === "extras").length, n = liste.filter(x => x.ep && x.ep !== "extras").length;
   if (!confirm(t("frageUmbenennen", n, nEx))) return;
   try {
-    const r = await api("/api/umbenennen", { zuordnung: liste, in_staffelordner: $("instaffel").checked });
+    const r = await mitUmbenennStand(() => api("/api/umbenennen", { zuordnung: liste, in_staffelordner: $("instaffel").checked }));
     S.extrasStart = r.extras_start || S.extrasStart;
     S.schritte = (S.schritte || []).filter(x => x.key !== "umbenennen").concat([{ key: "umbenennen", dauer: r.dauer, laeuft: false }]);
     uhrZeichnen();
@@ -1473,7 +1479,7 @@ async function umbenennen() {
 async function rueckgaengig() {
   if (!confirm(t("frageRueck"))) return;
   try {
-    const r = await api("/api/rueckgaengig", {});
+    const r = await mitUmbenennStand(() => api("/api/rueckgaengig", {}));
     S.extrasStart = r.extras_start || S.extrasStart;
     toast(t("zurueck", r.anzahl)); neueNamenUebernehmen(r.ergebnisse);
   } catch (e) { toast(e.message, true); }
@@ -1963,11 +1969,11 @@ async function pFertig() {
     if (!confirm(t("pFrageLoeschenFertig", aussortieren.length, liste))) return;
   }
   try {
-    const r = await api("/api/pruef_ausfuehren", { korrigieren, aussortieren });
+    const r = await mitUmbenennStand(() => api("/api/pruef_ausfuehren", { korrigieren, aussortieren }));
     let geloescht = 0, bericht = r.bericht;
     if (aussortieren.length) {   // erst nach _aussortiert verschoben, jetzt genau diese Dateien löschen
       const ziele = aussortieren.map(d => "_aussortiert/" + d);
-      const l = await api("/api/pruef_aussortiert_loeschen", { dateien: ziele });
+      const l = await mitUmbenennStand(() => api("/api/pruef_aussortiert_loeschen", { dateien: ziele }));
       geloescht = l.anzahl; bericht = l.bericht;
     }
     toast(t("pFertigToast", r.korrigiert, geloescht)); pBerichtZeigen(bericht);
@@ -1976,12 +1982,12 @@ async function pFertig() {
 async function pKorrigieren() {
   const dateien = pZeilen().filter(e => e.vorschlag && !e.korrigiert && PR.wahl[e.datei]).map(e => e.datei);
   if (!dateien.length || !confirm(t("pFrageKorr", dateien.length))) return;
-  try { const r = await api("/api/pruef_korrigieren", { dateien }); toast(t("pKorrigiert", r.anzahl)); pBerichtZeigen(r.bericht); }
+  try { const r = await mitUmbenennStand(() => api("/api/pruef_korrigieren", { dateien })); toast(t("pKorrigiert", r.anzahl)); pBerichtZeigen(r.bericht); }
   catch (e) { toast(e.message, true); }
 }
 async function pRueckgaengig() {
   if (!confirm(t("frageRueck"))) return;
-  try { const r = await api("/api/pruef_rueckgaengig", {}); toast(t("pZurueck", r.anzahl)); pBerichtZeigen(r.bericht, true); }
+  try { const r = await mitUmbenennStand(() => api("/api/pruef_rueckgaengig", {})); toast(t("pZurueck", r.anzahl)); pBerichtZeigen(r.bericht, true); }
   catch (e) { toast(e.message, true); }
 }
 function pSpracheNeu() {
@@ -2305,6 +2311,22 @@ async function wsOeffnen(wid) {
 }
 
 function pLetzteSerie() { if (PR.letzte) pSerieWaehlen({ id: PR.letzte.id, name: PR.letzte.name }); }
+// =====================================================================================
+//  Fortschritt beim Umbenennen (über Netzwerk kann das dauern)
+// =====================================================================================
+async function mitUmbenennStand(fn) {
+  const ov = $("umb-overlay"); ov.classList.remove("versteckt");
+  $("umb-balken").style.width = "2%"; $("umb-text").textContent = t("umbStart");
+  const iv = setInterval(async () => {
+    let s; try { s = await api("/api/umbenenn_stand"); } catch (e) { return; }
+    if (!s.schritt) return;
+    const anteil = s.n ? s.i / s.n : 0;
+    const p = s.schritt === "pruefen" ? anteil * 20 : s.schritt === "umbenennen" ? 20 + anteil * 78 : 99;
+    $("umb-balken").style.width = Math.max(2, p) + "%";
+    $("umb-text").textContent = `${(t("umbSchritt") || {})[s.schritt] || s.schritt} … ${Math.round(p)} %`;
+  }, 400);
+  try { return await fn(); } finally { clearInterval(iv); ov.classList.add("versteckt"); }
+}
 // =====================================================================================
 //  .srt auf Knopfdruck
 // =====================================================================================
