@@ -150,6 +150,8 @@ log_max_mb = 500
 SPRACHE_3 = {"en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita", "nl": "nld"}
 SPRACHE_NAME = {"en": "English", "de": "German", "fr": "French", "es": "Spanish",
                 "it": "Italian", "nl": "Dutch"}
+SPRACHE_DE = {"en": "Englisch", "de": "Deutsch", "fr": "Französisch", "es": "Spanisch", "it": "Italienisch",
+              "nl": "Niederländisch"}
 SPRACHE_2_ALT = {"eng": "en", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr",
                  "spa": "es", "ita": "it", "dut": "nl", "nld": "nl"}
 
@@ -933,7 +935,8 @@ class MkvLeser:
             p = t.get("properties", {})
             log(f"    id={t.get('id')} typ={t.get('type')} codec={p.get('codec_id')} "
                 f"sprache={p.get('language')}/{p.get('language_ietf')} name={p.get('track_name')} "
-                f"forced={p.get('forced_track')} default={p.get('default_track')}")
+                f"forced={p.get('forced_track')} default={p.get('default_track')}"
+                + (f" eintraege={p.get('tag_number_of_frames')}" if t.get("type") == "subtitles" else ""))
         return meta
 
     @staticmethod
@@ -1106,8 +1109,10 @@ class MkvLeser:
         # voller Pfad: gleichnamige Dateien in CD1 und CD2 (title_t00.mkv) dürfen sich nicht vermischen
         basis = f"{Path(datei).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4"
         ocr = CACHE_ORDNER / "ocr"
-        return (ocr / (hashlib.sha1((basis + "|voll").encode()).hexdigest() + ".txt"),
-                ocr / (hashlib.sha1((basis + f"|teil{self.schnell_minuten}").encode()).hexdigest() + ".txt"),
+        # Englisch ohne Zusatz (alte Zwischenspeicher bleiben gültig), andere Sprachen mit Sprachkürzel
+        sp = "" if self.sprache == "en" else f"|{self.sprache}"
+        return (ocr / (hashlib.sha1((basis + "|voll" + sp).encode()).hexdigest() + ".txt"),
+                ocr / (hashlib.sha1((basis + f"|teil{self.schnell_minuten}" + sp).encode()).hexdigest() + ".txt"),
                 ocr / (hashlib.sha1((basis + f"|srt|{self.sprache}").encode()).hexdigest() + ".srt"))
 
     def _ganz_lesen(self, datei, spur, cache_voll, cache_srt):
@@ -2193,6 +2198,143 @@ def ergebnis_aktion(e):
     return "extras" if ist_extra_vorschlag(e) else None
 
 
+# --------------------------------------------------------------------------- #
+#  Sprache prüfen: Hat die Spur in der eingestellten Sprache überhaupt Dialoge?
+# --------------------------------------------------------------------------- #
+# Manche Blu-rays (z. B. die deutsche „Chernobyl“) haben als englische Untertitel nur Einblendungen
+# (Ort, Uhrzeit) – ein paar Dutzend Zeilen pro Folge. Damit lässt sich keine Folge erkennen. Dann wird
+# automatisch eine andere Sprache mit vollständigen Untertiteln genommen (und laut gewarnt).
+
+NUR_EINBLENDUNGEN_PRO_MIN = 3.0   # weniger Untertitel pro Minute = nur Einblendungen, keine Dialoge
+SPRACHE_MIN_MINUTEN = 15          # kürzere Dateien (Extras) zählen nicht mit
+SPRACHE_STICHPROBE = 12           # so viele Dateien werden höchstens angeschaut
+
+
+def _untertitel_anzahlen(leser, datei, meta):
+    """{Spur-ID: Anzahl Untertitel-Blöcke}. Quelle: Statistik-Tags (NUMBER_OF_FRAMES, von MakeMKV und
+    MKVToolNix geschrieben), sonst die Index-Einträge (mkvmerge legt für jeden Untertitel einen an)."""
+    subs = [t for t in meta.get("tracks", []) if t.get("type") == "subtitles"]
+    anzahl = {t["id"]: t["properties"].get("tag_number_of_frames") for t in subs}
+    if any(v is None for v in anzahl.values()):
+        try:   # neuere mkvmerge-Versionen zeigen die Statistik-Tags in -J nicht mehr an
+            r = subprocess.run([leser.mkvextract, str(datei), "tags", "-"], capture_output=True,
+                               timeout=120)
+            import xml.etree.ElementTree as ET
+            nach_uid = {}
+            for tag in ET.fromstring(r.stdout.decode("utf-8", "ignore") or "<Tags/>").iter("Tag"):
+                uid = tag.findtext("Targets/TrackUID")
+                for simple in tag.iter("Simple"):
+                    if uid and simple.findtext("Name") == "NUMBER_OF_FRAMES":
+                        nach_uid[str(uid)] = simple.findtext("String")
+            for t in subs:
+                if anzahl[t["id"]] is None and str(t["properties"].get("uid")) in nach_uid:
+                    anzahl[t["id"]] = nach_uid[str(t["properties"].get("uid"))]
+        except Exception as e:
+            log(f"Sprachprüfung: Tags von {Path(datei).name} nicht lesbar: {e}")
+    for t in subs:
+        if anzahl[t["id"]] is None:
+            anzahl[t["id"]] = t["properties"].get("num_index_entries")
+    return {k: int(v) for k, v in anzahl.items() if v is not None and str(v).isdigit()}
+
+
+def _spuren_pro_sprache(meta, minuten, anzahlen):
+    """{Sprache (2 Buchstaben): Untertitel pro Minute der besten lesbaren Spur} – None, wenn für eine
+    Spur keine Anzahl bekannt ist."""
+    werte = {}
+    for t in meta.get("tracks", []):
+        if t.get("type") != "subtitles":
+            continue
+        p = t.get("properties", {})
+        if p.get("codec_id", "") not in ("S_HDMV/PGS", "S_VOBSUB", "S_TEXT/UTF8", "S_TEXT/ASS", "S_TEXT/SSA"):
+            continue
+        if p.get("forced_track"):
+            continue
+        anzahl = anzahlen.get(t["id"])
+        if anzahl is None:
+            return None
+        lang = p.get("language_ietf") or p.get("language") or ""
+        lang2 = SPRACHE_2_ALT.get(lang, lang.split("-")[0])
+        if p.get("codec_id") == "S_HDMV/PGS":
+            anzahl = anzahl / 2   # PGS: jede Zeile hat ein „Einblenden“ und ein „Ausblenden“
+        werte[lang2] = max(werte.get(lang2, 0), anzahl / max(minuten, 1))
+    return werte
+
+
+def tesseract_sprachen(cfg):
+    """Installierte Tesseract-Sprachen (z. B. {"eng", "deu"}); None, wenn nicht feststellbar."""
+    try:
+        tess = finde_programm("tesseract", cfg.get("allgemein", "tesseract", fallback=""))
+        r = subprocess.run([tess, "--list-langs"], capture_output=True, text=True, encoding="utf-8",
+                           errors="ignore", timeout=20)
+        return {z.strip() for z in (r.stdout + r.stderr).splitlines()[1:] if z.strip()}
+    except BaseException:
+        return None
+
+
+def sprache_waehlen(cfg, dateien):
+    """Prüft vor dem Lesen, ob die Untertitel in der eingestellten Sprache nur Einblendungen sind.
+    Gibt (cfg, hinweis) zurück. Ist ein Wechsel nötig und möglich, ist cfg eine Kopie mit anderer Sprache.
+    hinweis: None (alles gut) · {"art": "sprache_gewechselt", "von", "nach", "dateien", "gesamt"}
+             · {"art": "nur_einblendungen", "von", "dateien", "gesamt", "grund"} (keine andere Sprache möglich)"""
+    von = cfg.get("allgemein", "sprache", fallback="en").strip() or "en"
+    try:
+        leser = MkvLeser(cfg)
+    except BaseException as e:
+        log(f"Sprachprüfung übersprungen: {e}")
+        return cfg, None
+    lang_dateien = []
+    for d in dateien:
+        if len(lang_dateien) >= SPRACHE_STICHPROBE:
+            break
+        try:
+            meta = leser.untersuchen(Path(d))
+        except Exception as e:
+            log(f"Sprachprüfung: {Path(d).name}: {e}")
+            continue
+        minuten = MkvLeser.dauer_minuten(meta)
+        if minuten < SPRACHE_MIN_MINUTEN:
+            continue
+        werte = _spuren_pro_sprache(meta, minuten, _untertitel_anzahlen(leser, d, meta))
+        if werte is None:
+            log(f"Sprachprüfung: {Path(d).name}: keine Anzahl-Angaben in den Spuren – keine Prüfung möglich")
+            return cfg, None
+        log(f"Sprachprüfung: {Path(d).name} ({minuten:.0f} min): "
+            + ", ".join(f"{k} {v:.1f}/min" for k, v in sorted(werte.items())))
+        lang_dateien.append(werte)
+    # nur Dateien, die überhaupt eine Spur in der eingestellten Sprache haben
+    mit_spur = [w for w in lang_dateien if von in w]
+    duenn = [w for w in mit_spur if w[von] < NUR_EINBLENDUNGEN_PRO_MIN]
+    if not mit_spur or len(duenn) * 2 < len(mit_spur):
+        return cfg, None
+    # andere Sprache: muss in (fast) allen dünnen Dateien vollständig sein und OCR-fähig
+    installiert = tesseract_sprachen(cfg)
+    reihenfolge = [x for x in ["de", "en"] + list(SPRACHE_3) if x != von]
+    nach, grund = None, "keine andere Sprache mit vollständigen Untertiteln"
+    for kand in dict.fromkeys(reihenfolge):
+        voll = sum(1 for w in duenn if w.get(kand, 0) >= NUR_EINBLENDUNGEN_PRO_MIN)
+        if voll * 10 < len(duenn) * 8:
+            continue
+        if installiert is not None and SPRACHE_3.get(kand, kand) not in installiert:
+            grund = (f"{SPRACHE_DE.get(kand, kand)} wäre vollständig, aber Tesseract hat das Sprachpaket "
+                     f"„{SPRACHE_3.get(kand, kand)}“ nicht")
+            continue
+        nach = kand
+        break
+    basis = {"von": von, "dateien": len(duenn), "gesamt": len(mit_spur)}
+    if not nach:
+        info(f"\n⚠ WARNUNG: Die Untertitel-Spur „{SPRACHE_DE.get(von, von)}“ enthält nur Einblendungen "
+             f"(in {len(duenn)} von {len(mit_spur)} Folgen weniger als {NUR_EINBLENDUNGEN_PRO_MIN:g} pro Minute) – "
+             f"Erkennung wird unsicher ({grund}).")
+        return cfg, {"art": "nur_einblendungen", "grund": grund, **basis}
+    neu = configparser.ConfigParser(interpolation=None)
+    neu.read_dict({abschnitt: dict(cfg.items(abschnitt, raw=True)) for abschnitt in cfg.sections()})
+    neu.set("allgemein", "sprache", nach)
+    info(f"\n⚠ WARNUNG: Die Untertitel-Spur „{SPRACHE_DE.get(von, von)}“ enthält nur Einblendungen "
+         f"(in {len(duenn)} von {len(mit_spur)} Folgen weniger als {NUR_EINBLENDUNGEN_PRO_MIN:g} pro Minute). "
+         f"Für diesen Durchgang wird stattdessen {SPRACHE_DE.get(nach, nach)} verglichen.")
+    return neu, {"art": "sprache_gewechselt", "nach": nach, **basis}
+
+
 def srt_aktiv(cfg):
     return ist_ja(cfg.get("allgemein", "srt_speichern", fallback="ja")) if cfg else False
 
@@ -2228,6 +2370,7 @@ def srt_vorbereiten(cfg, ergebnisse, fortschritt=None, abbrechen=None):
     for i, e in enumerate(kandidaten):
         if erg.get(i):
             e["srt"] = str(erg[i])
+            e["srt_endung"] = srt_endung(cfg)   # Sprache kann für diesen Durchgang umgestellt sein
             n += 1
     info(f"  {n} von {len(kandidaten)} .srt fertig")
     return n
@@ -2700,7 +2843,7 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
          + (f" ({len(ohne)} Dateien ohne Folgennummer im Namen)" if ohne else ""))
     if not auswahl:
         return bericht
-    leser = MkvLeser(cfg)
+    leser_standard = MkvLeser(cfg)
     heute = time.strftime("%Y-%m-%d")
     ausnahmen = ausnahmen_lesen(ordner)
 
@@ -2732,7 +2875,10 @@ def serie_pruefen(cfg, tmdb, tmdb_id, serienname, ordner, staffeln=None, fortsch
         letzte = max(episoden, default=0)
         extra = sorted({f for _, fl in gruppen[s] for f in fl if f not in episoden and 0 < f <= letzte + 3})
         such_folgen = {**episoden, **{f: f"Episode {f}" for f in extra}}
-        referenzen, _ = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, s, such_folgen)
+        # Untertitel in der eingestellten Sprache nur Einblendungen? -> für diese Staffel andere Sprache
+        cfg_s, st["sprache"] = sprache_waehlen(cfg, [d for d, _ in gruppen[s]])
+        leser = MkvLeser(cfg_s) if cfg_s is not cfg else leser_standard
+        referenzen, _ = untertitel_besorgen(cfg_s, tmdb, tmdb_id, serienname, s, such_folgen)
         st["referenzen"] = sum(1 for f in referenzen if f in episoden)
         st["extra_referenzen"] = sorted(f for f in referenzen if f not in episoden)
         abgleich = Abgleich(referenzen) if referenzen else None
@@ -3515,7 +3661,10 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
     "Rückgängig" löscht sie wieder)."""
     ordner = Path(ordner)
     untertitel = {Path(k).resolve(): v for k, v in (untertitel or {}).items() if v}
-    neue_srt = [(Path(untertitel[Path(d).resolve()]), ordner / z) for d, z in plan if Path(d).resolve() in untertitel]
+    # Wert: Pfad oder (Pfad, Endung) – die Endung folgt der Sprache, die wirklich gelesen wurde
+    untertitel = {k: (v if isinstance(v, (tuple, list)) else (v, srt_endung)) for k, v in untertitel.items()}
+    neue_srt = [(Path(untertitel[Path(d).resolve()][0]), ordner / z, untertitel[Path(d).resolve()][1])
+                for d, z in plan if Path(d).resolve() in untertitel]
     ziele = [(Path(d), ordner / z) for d, z in plan]
     ziele = [(d, z) for d, z in ziele if d.resolve() != z.resolve()]
     pfade = [relativ(ordner, z).lower() for _, z in ziele]
@@ -3583,8 +3732,8 @@ def umbenennen_ausfuehren(ordner, plan, untertitel=None, srt_endung=".en.srt"):
             info(f"  {alt_rel} -> {neu_rel}")
             if d not in nur_begleiter:
                 erledigt.append((alt_rel, neu_rel))
-        for quelle, ziel in neue_srt:   # erkannte Untertitel als .srt neben die Folge legen
-            srt = ziel.with_name(ziel.stem + srt_endung)
+        for quelle, ziel, endung in neue_srt:   # erkannte Untertitel als .srt neben die Folge legen
+            srt = ziel.with_name(ziel.stem + endung)
             if srt.exists() or not quelle.exists() or not ziel.exists():
                 continue
             try:
@@ -3677,6 +3826,7 @@ def main():
          f"{len(dateien)} MKV-Dateien")
 
     uhr.schritt("untertitel")
+    cfg, _ = sprache_waehlen(cfg, dateien)
     referenzen, cache = untertitel_besorgen(cfg, tmdb, tmdb_id, serienname, staffel, episoden)
     if not referenzen:
         sys.exit("Keine Vergleichs-Untertitel – API-Schlüssel prüfen oder .srt-Dateien manuell nach\n"
@@ -3707,7 +3857,7 @@ def main():
         d = e["datei"]
         name = relativ(ordner, d)
         if e.get("srt") and (e["ep"] is not None or e.get("special")):
-            untertitel[d] = e["srt"]
+            untertitel[d] = (e["srt"], e.get("srt_endung") or srt_endung(cfg))
         if e["ep"] is None:
             if e.get("special"):
                 ziel = ziel_relativ(ordner, d, f"sp:{e['special']['nr']}", serienname, staffel, episoden,

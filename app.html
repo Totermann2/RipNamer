@@ -274,6 +274,7 @@
 
     <div id="ergebnis" class="versteckt" style="margin-top:16px">
       <div class="zusammenfassung" id="zusammenfassung"></div>
+      <div id="sprach-info" class="extras-info ref-info versteckt"></div>
       <div id="ref-info" class="extras-info ref-info versteckt"></div>
       <div id="discdb-info" class="extras-info versteckt"></div>
       <div id="extras-info" class="extras-info versteckt"></div>
@@ -534,6 +535,12 @@ const TEXTE = {
     dbHinweis: e => `💿 Vorschlag ${e}`, dbHinweisTitel: (d, n) => `Laut TheDiscDB ist dieser Titel auf ${d} „${n}“`,
     dbInfo: (art, d) => `TheDiscDB: ${art || "nicht beschriftet"} (${d})`,
     srtMarke: "📝 .srt", srtTitel: "Die erkannten Untertitel werden beim Umbenennen als .srt neben die Folge gelegt",
+    sprachNamen: { en: "Englisch", de: "Deutsch", fr: "Französisch", es: "Spanisch", it: "Italienisch", nl: "Niederländisch" },
+    spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Die Untertitel-Spur „${n(h.von)}“ enthält nur Einblendungen</b> (Ort, Uhrzeit …), keine Dialoge – `
+      + `in ${h.dateien} von ${h.gesamt} geprüften Folgen. Damit lässt sich keine Folge erkennen. `
+      + (h.art === "sprache_gewechselt"
+        ? `Darum wurde diesmal automatisch <b>${n(h.nach)}</b> verglichen (Spur und Vergleichs-Untertitel). Gespeicherte .srt heißen dann „Folge.${h.nach}.srt“.`
+        : `<b style="color:var(--schlecht)">Es ging auch keine andere Sprache</b> (${h.grund}) – die Erkennung ist deshalb unsicher.`),
     dbBericht: b => ({
       fehler: `💿 TheDiscDB war nicht erreichbar (${b.fehler}).`,
       serie_fehlt: "💿 Diese Serie ist (noch) nicht in TheDiscDB.",
@@ -753,6 +760,12 @@ const TEXTE = {
     dbHinweis: e => `💿 suggestion ${e}`, dbHinweisTitel: (d, n) => `According to TheDiscDB this title on ${d} is “${n}”`,
     dbInfo: (art, d) => `TheDiscDB: ${art || "not labelled"} (${d})`,
     srtMarke: "📝 .srt", srtTitel: "The recognised subtitles are saved as .srt next to the episode when renaming",
+    sprachNamen: { en: "English", de: "German", fr: "French", es: "Spanish", it: "Italian", nl: "Dutch" },
+    spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}The ${n(h.von)} subtitle track only contains captions</b> (place, time …), no dialogue – `
+      + `in ${h.dateien} of ${h.gesamt} checked episodes. Episodes can't be recognised from that. `
+      + (h.art === "sprache_gewechselt"
+        ? `So <b>${n(h.nach)}</b> was compared automatically this time (track and reference subtitles). Saved .srt files are named “Episode.${h.nach}.srt”.`
+        : `<b style="color:var(--schlecht)">No other language was possible either</b> (${h.grund}) – recognition is therefore unreliable.`),
     dbBericht: b => ({
       fehler: `💿 TheDiscDB could not be reached (${b.fehler}).`,
       serie_fehlt: "💿 This series is not in TheDiscDB (yet).",
@@ -1231,6 +1244,10 @@ function zeigeErgebnis(liste) {
   neuZeichnen();
   $("sortierung").value = "folge"; sortieren();
 }
+function spracheWarnungHtml(h, wo) {
+  const namen = t("sprachNamen") || {}, n = k => namen[k] || k;
+  return t("spracheWarnung", h, n, wo);
+}
 function extrasInfoZeichnen() {
   const b = S.scanStatus && S.scanStatus.specials_bericht, el = $("extras-info");
   const rh = (b && b.ref_hinweise) || [], ri = $("ref-info"), liste = fl => fl.map(ep2).join(", ");
@@ -1239,6 +1256,9 @@ function extrasInfoZeichnen() {
     ? t("refIdentisch", liste(h.folgen), h.ersetzt.length > 0)
     : h.art === "verworfen" ? t("refVerworfen", liste(h.folgen), ep2(h.gleich_wie), h.ersetzt.length === h.folgen.length)
     : t("refUnklar", liste(h.folgen))).join("<br>");
+  const sw = b && b.sprach_warnung, si = $("sprach-info");
+  si.classList.toggle("versteckt", !sw);
+  si.innerHTML = sw ? spracheWarnungHtml(sw) : "";
   const db = b && b.discdb, di = $("discdb-info");
   di.classList.toggle("versteckt", !db || !db.status);
   di.innerHTML = db && db.status ? t("dbBericht", db) : "";
@@ -1774,6 +1794,9 @@ function pZeichnen() {
     ${nTitel ? `<div><div class="w leise">${nTitel}</div><div class="leise">${t("pTitelAbw")}</div></div>` : ""}`;
   const imdb = st => PR.bericht.serie && PR.bericht.serie.imdb ? PR.bericht.serie.imdb + `episodes/?season=${st}` : null;
   let html = b.abgebrochen ? `<div class="hinweis warn">${t("pAbgebrochen")}</div>` : "";
+  b.staffeln.filter(st => st.sprache).forEach(st => {
+    html += `<div class="extras-info ref-info">${spracheWarnungHtml(st.sprache, st.staffel === 0 ? t("specials") : t("staffelN", st.staffel))}</div>`;
+  });
   if (!nFalsch && !nRest && !nFehlt && !b.staffeln.some(st => st.fehler)) html += `<div class="alles-gut">${t("pAllesGut")}</div>`;
   b.staffeln.forEach(st => {
     const namen = $("p-namen").checked;
@@ -2167,6 +2190,7 @@ function wsZeichnen() {
     else if (x.status === "fertig" && x.zusammenfassung) info = t("wsZus", x.zusammenfassung) + (x.dauer ? ` · ⏱ ${sekText(x.dauer)}` : "");
     else if (x.status === "fehler") info = `<span style="color:var(--schlecht)">${esc(x.fehler || "")}</span>`;
     else info = `<span class="leise">${t("wsDateien", x.dateien || 0)}</span>`;
+    if (x.status === "fertig" && x.sprach_warnung) info += `<div class="extras-info ref-info" style="margin:6px 0 0">${spracheWarnungHtml(x.sprach_warnung)}</div>`;
     return `<tr class="ws-zeile">
       <td><b>${esc(x.serie)}</b> · ${x.staffel === 0 ? t("specials") : t("staffelN", x.staffel)}<br><span class="leise" style="font-size:12px">${esc(x.ordner)}</span></td>
       <td class="ws-status"><span class="badge" style="color:${farbe[x.status]};border:1px solid ${farbe[x.status]}">${t("wsStatus")[x.status] || x.status}</span><div style="margin-top:4px">${info}</div></td>

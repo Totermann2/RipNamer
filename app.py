@@ -366,16 +366,25 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
     su.jahr_holen(Z.tmdb_noetig(), tmdb_id, serienname)
     fortschritt(0, 0, "", L("Lade Vergleichs-Untertitel …", "Loading reference subtitles …"))
     phase("untertitel")
-    referenzen, ut_cache = su.untertitel_besorgen(Z.cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
+    # Untertitel in der eingestellten Sprache nur Einblendungen (Ort/Uhrzeit)? -> andere Sprache nehmen
+    cfg, sprache_hinweis = su.sprache_waehlen(Z.cfg, dateien)
+    referenzen, ut_cache = su.untertitel_besorgen(cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
+    if not referenzen and cfg is not Z.cfg:
+        su.info(f"⚠ Keine Vergleichs-Untertitel in {sprache_hinweis['nach']} gefunden – "
+                f"zurück zu {sprache_hinweis['von']}.")
+        sprache_hinweis = {**sprache_hinweis, "art": "nur_einblendungen",
+                           "grund": f"keine Vergleichs-Untertitel in „{sprache_hinweis['nach']}“"}
+        cfg = Z.cfg
+        referenzen, ut_cache = su.untertitel_besorgen(cfg, Z.tmdb_noetig(), tmdb_id, serienname, staffel, episoden)
     if not referenzen:
         raise RuntimeError(L("Keine Vergleichs-Untertitel gefunden (API-Schlüssel prüfen).",
                              "No reference subtitles found (check your API keys)."))
-    ergebnisse = su.analysieren(Z.cfg, dateien, episoden, referenzen, fortschritt=fortschritt,
+    ergebnisse = su.analysieren(cfg, dateien, episoden, referenzen, fortschritt=fortschritt,
                                 laufzeit=laufzeit, phase=phase)
     phase("specials")
-    bericht = {}
+    bericht = {"sprach_warnung": sprache_hinweis}
     specials = su.specials_abgleichen(
-        Z.cfg, Z.tmdb_noetig(), tmdb_id, serienname, ergebnisse,
+        cfg, Z.tmdb_noetig(), tmdb_id, serienname, ergebnisse,
         fortschritt=lambda i, n, name: fortschritt(i, n, name, L("Vergleiche Extras mit den Specials …",
                                                                  "Comparing extras with the specials …")),
         bericht=bericht)
@@ -383,10 +392,10 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
     phase("discdb")
     fortschritt(0, 0, "", L("Vergleiche mit TheDiscDB …", "Checking TheDiscDB …"))
     bericht["discdb"] = su.discdb_abgleichen(Z.cfg, tmdb_id, serienname, staffel, ergebnisse)
-    if su.srt_aktiv(Z.cfg):
+    if su.srt_aktiv(cfg):
         phase("srt")
         bericht["srt"] = su.srt_vorbereiten(
-            Z.cfg, ergebnisse,
+            cfg, ergebnisse,
             fortschritt=lambda i, n, name: fortschritt(i, n, name, L("Untertitel als .srt vorbereiten …",
                                                                      "Preparing subtitles as .srt …")))
     return ergebnisse, specials, len(referenzen), bericht
@@ -505,7 +514,7 @@ def _srt_quellen(ordner, ergebnisse, zuordnung):
     if not su.srt_aktiv(Z.cfg):
         return {}
     wahl = {z["datei"]: z.get("ep") for z in zuordnung}
-    return {e["datei"]: e["srt"] for e in ergebnisse or []
+    return {e["datei"]: (e["srt"], e.get("srt_endung") or su.srt_endung(Z.cfg)) for e in ergebnisse or []
             if e.get("srt") and wahl.get(su.relativ(ordner, e["datei"])) not in (None, "", "extras")}
 
 
@@ -697,7 +706,8 @@ def _ws_lauf(sprache="de"):
                 W.ergebnisse[x["id"]] = {"ergebnisse": ergebnisse, "specials": specials, "specials_bericht": sp_bericht,
                                          "dauer": time.time() - t0}
                 x.update(status="fertig", serie=serienname, dauer=round(time.time() - t0),
-                         zusammenfassung=_ws_zusammenfassung(ergebnisse, titel, umbenannt))
+                         zusammenfassung=_ws_zusammenfassung(ergebnisse, titel, umbenannt),
+                         sprach_warnung=sp_bericht.get("sprach_warnung"))
             except BaseException as e:  # auch sys.exit aus dem Programmkern
                 su.log(traceback.format_exc())
                 x.update(status="fehler", fehler=str(e) or e.__class__.__name__)
@@ -890,7 +900,7 @@ def pruef_bericht_json():
         staffeln.append({"staffel": st["staffel"], "folgen": st["folgen"], "referenzen": st["referenzen"],
                          "extra_referenzen": st.get("extra_referenzen", []),
                          "in_doppel": [[f, titel.get(f), d] for f, d in sorted(st.get("in_doppel", {}).items())],
-                         "fehler": st["fehler"], "fehlend": [[f, titel.get(f)] for f in st["fehlend"]],
+                         "fehler": st["fehler"], "sprache": st.get("sprache"), "fehlend": [[f, titel.get(f)] for f in st["fehlend"]],
                          "dateien": dateien})
     return {"serie": P.serie, "ordner": str(P.ordner), "abgebrochen": b["abgebrochen"], "staffeln": staffeln,
             "ohne_nummer": [rel(d) for d in b["ohne_nummer"]][:200], "ohne_anzahl": len(b["ohne_nummer"]),
