@@ -141,7 +141,15 @@
   nav.reiter button { background: transparent; border-color: transparent; color: var(--leise); }
   nav.reiter button.aktiv { background: var(--panel2); border-color: var(--rand); color: var(--text); }
   .sortierleiste { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; justify-content: flex-end; }
-  .formular { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
+  .formular { display: flex; flex-direction: column; gap: 16px; }
+  .e-dienste { columns: 3 300px; column-gap: 16px; }
+  .e-dienste > .karte { break-inside: avoid; display: inline-block; width: 100%; margin: 0 0 16px; box-sizing: border-box; }
+  .e-gruppen { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 24px; }
+  .e-gruppe h4 { margin: 4px 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--akzent2); }
+  #s-einstellungen .seitenkopf { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; margin: -10px 0 4px;
+                                 border-bottom: 1px solid var(--rand); }
+  .testergebnis:empty { display: none; }
+  .e-fuss { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-bottom: 50px; }
   .feld { margin-bottom: 12px; }
   .feld label { display: block; font-size: 12px; color: var(--leise); margin-bottom: 4px; }
   .feld .hilfe { font-size: 11px; color: var(--leise); margin-top: 3px; }
@@ -423,6 +431,7 @@
   </div>
   <div id="e-warnung" class="warnleiste versteckt"></div>
   <div class="formular" id="e-formular"></div>
+  <div class="e-fuss"><button class="primaer" onclick="einstellungenSpeichern()" data-i18n="speichern">Speichern</button></div>
 </main>
 
 <!-- ============================== Setup ============================== -->
@@ -551,6 +560,7 @@ const TEXTE = {
     gespeichert: "✓ gespeichert", verschluesselt: " · 🔒 verschlüsselt", unverschluesselt: " · unverschlüsselt",
     entfernen: "entfernen", nichtGesetzt: "nicht gesetzt", leerUnveraendert: "leer lassen = unverändert",
     wirdEntfernt: "wird beim Speichern entfernt", allgemein: "Allgemein", gestdownBenutzen: "Gestdown benutzen",
+    eGruppen: { erkennen: "Erkennen", ordner: "Ordner & Namen", extras: "Untertitel, Kontrolle & Sicherheit", programme: "Programme" },
     dienstText: {
       tmdb: "Serien, Staffeln, Folgentitel. Der lange „API-Lesezugriffstoken“ oder der kurze „API-Schlüssel“ – beides geht.",
       subdl: "Untertitel, oft ganze Staffeln auf einmal.", subsource: "Weitere Untertitel-Quelle (Konto → API).",
@@ -767,6 +777,7 @@ const TEXTE = {
     gespeichert: "✓ saved", verschluesselt: " · 🔒 encrypted", unverschluesselt: " · not encrypted",
     entfernen: "remove", nichtGesetzt: "not set", leerUnveraendert: "leave empty = unchanged",
     wirdEntfernt: "will be removed when saving", allgemein: "General", gestdownBenutzen: "Use Gestdown",
+    eGruppen: { erkennen: "Detection", ordner: "Folders & names", extras: "Subtitles, checks & security", programme: "Programs" },
     dienstText: {
       tmdb: "Series, seasons, episode titles. The long “API Read Access Token” or the short “API Key” – either works.",
       subdl: "Subtitles, often whole seasons at once.", subsource: "Another subtitle source (account → API).",
@@ -1416,9 +1427,13 @@ const DIENSTE = [
   { id: "opensubtitles", name: "OpenSubtitles", link: "https://www.opensubtitles.com/consumers", felder: ["api_key", "username", "password"] },
   { id: "gestdown", name: "Gestdown", link: "https://www.gestdown.info/", felder: [] },
 ];
-const ALLGEMEIN = [["verschluesseln", "schalter"], ["sprache"], ["titel_sprache"], ["schnell_minuten"], ["gruendlich", "schalter"],
-  ["folgen_in_staffelordner", "schalter"], ["extras_verschieben", "schalter"], ["extras_name"], ["specials_suchen", "schalter"], ["specials_ordner"], ["srt_speichern", "schalter"], ["discdb", "schalter"], ["parallel"],
-  ["player"], ["tesseract"], ["mkvtoolnix_ordner"], ["ffmpeg"], ["log_max_mb"]];
+const ALLGEMEIN_GRUPPEN = [
+  ["erkennen", [["sprache"], ["titel_sprache"], ["schnell_minuten"], ["parallel"], ["gruendlich", "schalter"]]],
+  ["ordner", [["folgen_in_staffelordner", "schalter"], ["extras_verschieben", "schalter"], ["extras_name"], ["specials_suchen", "schalter"], ["specials_ordner"]]],
+  ["extras", [["srt_speichern", "schalter"], ["discdb", "schalter"], ["verschluesseln", "schalter"], ["log_max_mb"]]],
+  ["programme", [["player"], ["tesseract"], ["mkvtoolnix_ordner"], ["ffmpeg"]]],
+];
+const ALLGEMEIN = ALLGEMEIN_GRUPPEN.flatMap(([, felder]) => felder);
 let EINST = null;
 
 function feldLabel(dienst, feld) {
@@ -1448,7 +1463,17 @@ async function einstellungenLaden() {
       <div class="geheim-status" id="st-${ab}-${feld}">${status}</div></div>`;
   };
   const allgemein = t("allgemeinText");
-  $("e-formular").innerHTML = DIENSTE.map(d => `
+  const feldHtml = ([feld, art]) => {
+    const x = f.allgemein[feld]; if (!x) return "";
+    if (art === "schalter") return `<div class="schalterzeile"><input type="checkbox" id="a-${feld}" data-ab="allgemein" data-feld="${feld}" data-schalter="1"
+        ${ja(x.wert) ? "checked" : ""}><label for="a-${feld}">${allgemein[feld]}</label></div>`
+        + (feld === "verschluesseln" ? `<div class="hilfe">${EINST.windows ? t("verschlWin") : t("verschlNichtWin")}</div>` : "");
+    return `<div class="feld"><label>${allgemein[feld]}</label><input type="text" data-ab="allgemein" data-feld="${feld}" value="${esc(x.wert)}"></div>`;
+  };
+  const gruppen = t("eGruppen");
+  $("e-formular").innerHTML = `<section class="karte"><div class="kopf"><h3>${t("allgemein")}</h3></div><div class="e-gruppen">`
+    + ALLGEMEIN_GRUPPEN.map(([g, felder]) => `<div class="e-gruppe"><h4>${gruppen[g]}</h4>${felder.map(feldHtml).join("")}</div>`).join("")
+    + `</div></section><div class="e-dienste">` + DIENSTE.map(d => `
     <section class="karte">
       <div class="kopf"><h3>${d.name} ${d.pflicht ? `<span class="badge b-AU">${t("pflicht")}</span>` : ""}</h3>
         <a href="${d.link}" target="_blank" title="${t("schluesselLinkTitel")}">${d.id === "gestdown" ? t("webseite") : t("schluesselLink")}</a></div>
@@ -1459,15 +1484,8 @@ async function einstellungenLaden() {
       <button onclick="testen('${d.id}', this)">${t("testen")}</button>
       <div class="testergebnis" id="test-${d.id}"></div>
     </section>`).join("")
-    + `<section class="karte"><div class="kopf"><h3>${t("allgemein")}</h3></div>` + ALLGEMEIN.map(([feld, art]) => {
-      const x = f.allgemein[feld]; if (!x) return "";
-      if (art === "schalter") return `<div class="schalterzeile"><input type="checkbox" id="a-${feld}" data-ab="allgemein" data-feld="${feld}" data-schalter="1"
-          ${ja(x.wert) ? "checked" : ""}><label for="a-${feld}">${allgemein[feld]}</label></div>`
-          + (feld === "verschluesseln" ? `<div class="hilfe">${EINST.windows ? t("verschlWin") : t("verschlNichtWin")}</div>` : "");
-      return `<div class="feld"><label>${allgemein[feld]}</label><input type="text" data-ab="allgemein" data-feld="${feld}" value="${esc(x.wert)}"></div>`;
-    }).join("") + `</section>`
     + `<section class="karte"><div class="kopf"><h3>${t("cacheTitel")}</h3></div>
-         <div class="leise" style="margin-bottom:10px">${t("cacheText")}</div><div id="e-cache" class="leise">…</div></section>`;
+         <div class="leise" style="margin-bottom:10px">${t("cacheText")}</div><div id="e-cache" class="leise">…</div></section></div>`;
   $("e-gespeichert").textContent = "";
   cacheLaden();
 }
