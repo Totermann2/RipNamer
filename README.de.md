@@ -40,7 +40,7 @@ CD1/title_t11.mkv   →   extras/CD1/Staffel 7 - Extras 01.mkv
 - **Warteschlange** – mehrere Staffeln hinzufügen und nacheinander erkennen lassen (z. B. über Nacht). Auf Wunsch werden sichere Treffer gleich umbenannt, sodass für dich nur die unsicheren übrig bleiben
 - **Schneller** – mehrere Dateien werden gleichzeitig gelesen (Einstellung `parallel`, Standard 3)
 - **Zwischenspeicher leeren** – je ein Knopf für heruntergeladene Untertitel und erkannte Texte (Reiter Einstellungen), praktisch zur Fehlersuche
-- **Untertitel als .srt** – die von der Disc gelesenen Untertitel werden als `… - S01E01 - Titel.en.srt` neben die Folge gelegt, so zeigt Jellyfin Text-Untertitel, statt Bild-Untertitel ins Bild einzubrennen (Einstellung `srt_speichern`). Untertitel neben einer umbenannten Datei wandern mit
+- **Untertitel als .srt** – die von der Disc gelesenen Untertitel werden als `… - S01E01 - Titel.en.srt` per Knopf **📝 .srt erstellen** neben die Folge gelegt, so zeigt Jellyfin Text-Untertitel, statt Bild-Untertitel ins Bild einzubrennen. Dateien, die der Scan ohnehin ganz gelesen hat, bekommen ihre .srt automatisch (Einstellung `srt_speichern`). Untertitel neben einer umbenannten Datei wandern mit
 - **Kontrolle mit TheDiscDB** – das Ergebnis wird mit [TheDiscDB](https://thediscdb.com) verglichen (welcher Disc-Titel welche Folge ist); Abweichungen werden „unsicher“ markiert (Einstellung `discdb`, kein Konto nötig)
 - **Windows-EXE** – jedes Release enthält eine `RipNamer.exe`, die ohne Python-Installation läuft
 - **Portabel** – alles (Einstellungen, Zwischenspeicher, Protokolle) liegt im Programmordner. Ordner löschen, und alles ist weg
@@ -160,7 +160,7 @@ Alles lässt sich im Reiter Einstellungen ändern; gespeichert wird in der `conf
 | `parallel` | `3` | wie viele Dateien gleichzeitig gelesen werden (1–8) |
 | `specials_suchen` | `ja` | Extras mit den Specials (Staffel 0) bei TMDB vergleichen |
 | `specials_ordner` | `staffel` | wohin Specials kommen: `staffel` = Staffelordner, `season00` = eigener Ordner `Season 00` |
-| `srt_speichern` | `ja` | erkannte Untertitel als `.en.srt` neben die Folge legen |
+| `srt_speichern` | `ja` | `.en.srt` automatisch neben Folgen legen, die der Scan ohnehin ganz gelesen hat (alle Folgen: Knopf 📝 .srt erstellen) |
 | `discdb` | `ja` | Ergebnis mit TheDiscDB vergleichen |
 | `log_max_mb` | `500` | ältere Protokolle in `data/logs/` bis zu dieser Gesamtgröße aufheben (0 = nur das letzte) |
 | `player`, `tesseract`, `mkvtoolnix_ordner`, `ffmpeg` | | Programmpfade (leer = automatisch suchen) |

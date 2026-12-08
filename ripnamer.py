@@ -2748,14 +2748,20 @@ def sprache_waehlen(cfg, dateien):
         info(f"\n⚠ WARNING: The {SPRACHE_NAME.get(von, von)} subtitle track only contains captions "
              f"(on average {eigen:.1f} subtitles per minute) – recognition will be unreliable ({grund}).")
         return cfg, {"art": "nur_einblendungen", "paket_fehlt": paket, **basis}
-    neu = configparser.ConfigParser(interpolation=None)
-    neu.read_dict({abschnitt: dict(cfg.items(abschnitt, raw=True)) for abschnitt in cfg.sections()})
-    neu.set("allgemein", "sprache", nach)
+    neu = cfg_mit_sprache(cfg, nach)
     andere = statistics.mean(w.get(nach, 0) for w in lang_dateien)
     info(f"\n⚠ WARNING: Hardly any episode was recognised with the {SPRACHE_NAME.get(von, von)} subtitle track "
          f"(on average {eigen:.1f} subtitles per minute). The {SPRACHE_NAME.get(nach, nach)} track has far more "
          f"({andere:.1f} per minute) – comparing again with {SPRACHE_NAME.get(nach, nach)}.")
     return neu, {"art": "sprache_gewechselt", "nach": nach, "nach_min": round(andere, 1), **basis}
+
+
+def cfg_mit_sprache(cfg, sprache):
+    """Kopie der Einstellungen mit anderer Untertitel-Sprache."""
+    neu = configparser.ConfigParser(interpolation=None)
+    neu.read_dict({abschnitt: dict(cfg.items(abschnitt, raw=True)) for abschnitt in cfg.sections()})
+    neu.set("allgemein", "sprache", sprache)
+    return neu
 
 
 def erkennung_schwach(anzahl_gut, anzahl):
@@ -2771,15 +2777,31 @@ def srt_endung(cfg):
     return f".{cfg.get('allgemein', 'sprache', fallback='en').strip() or 'en'}.srt"
 
 
-def srt_vorbereiten(cfg, ergebnisse, fortschritt=None, abbrechen=None):
+def srt_vorbereiten(cfg, ergebnisse, fortschritt=None, abbrechen=None, nur_vorhandene=False):
     """Für alle erkannten Folgen und Specials die Untertitel als .srt vorbereiten (Zwischenspeicher).
-    Dateien, die schon ganz gelesen wurden, kosten nichts; sonst wird die Spur einmal ganz gelesen.
-    Setzt e["srt"] (Pfad im Zwischenspeicher). Gibt die Anzahl der fertigen .srt zurück."""
+    Setzt e["srt"] (Pfad im Zwischenspeicher). Gibt die Anzahl der fertigen .srt zurück.
+    nur_vorhandene: nur .srt übernehmen, die schon im Zwischenspeicher liegen (Datei wurde beim Scan ohnehin
+    ganz gelesen) – kostet nichts. Sonst wird die Spur einmal ganz gelesen (langsam: ganze Datei übers Netz)."""
     if not srt_aktiv(cfg):
         return 0
     kandidaten = [e for e in ergebnisse if ergebnis_aktion(e) not in (None, "extras") or e.get("vorschlag")]
     if not kandidaten:
         return 0
+    if nur_vorhandene:
+        n = 0
+        for e in kandidaten:
+            sp = e.get("sprache") or cfg.get("allgemein", "sprache", fallback="en")
+            try:
+                srt = ocr_cache_pfade(e["datei"], sp, cfg.getfloat("allgemein", "schnell_minuten", fallback=3))[2]
+            except OSError:
+                continue
+            if srt.exists():
+                e["srt"] = str(srt)
+                e["srt_endung"] = f".{sp}.srt"
+                n += 1
+        if n:
+            info(f"{n} of {len(kandidaten)} files were read completely – their .srt is ready")
+        return n
     leser = MkvLeser(cfg)
     info(f"Preparing subtitles as .srt: {len(kandidaten)} files ...")
 
@@ -2802,6 +2824,50 @@ def srt_vorbereiten(cfg, ergebnisse, fortschritt=None, abbrechen=None):
             n += 1
     info(f"  {n} of {len(kandidaten)} .srt done")
     return n
+
+
+def srt_neben_folgen(cfg, dateien, fortschritt=None, abbrechen=None, sprache=None):
+    """Auf Knopfdruck: für jede Datei die ganze Untertitelspur lesen und als "Name.<sprache>.srt" daneben
+    legen. Dateien, neben denen schon eine .srt liegt, werden übersprungen. Beim späteren Umbenennen wandert
+    die .srt mit. Gibt (neu, schon_da, fehlgeschlagen) zurück."""
+    dateien = [Path(d) for d in dateien]
+    if sprache and sprache != cfg.get("allgemein", "sprache", fallback="en"):
+        cfg = cfg_mit_sprache(cfg, sprache)   # beim Scan wurde auf eine andere Spur gewechselt
+    endung = srt_endung(cfg)
+    offen, schon = [], 0
+    for d in dateien:
+        if any(b.suffix.lower() == ".srt" for b in begleitdateien(d)):
+            schon += 1
+        else:
+            offen.append(d)
+    if not offen:
+        return 0, schon, 0
+    leser = MkvLeser(cfg)
+    leser.srt_aktiv = True      # Zeiten mitlesen, auch wenn "srt_speichern" aus ist
+    info(f"Creating .srt files: {len(offen)} files ({schon} already have one) ...")
+
+    def arbeit(i):
+        d = offen[i]
+        try:
+            quelle = leser.srt_holen(d, leser.untersuchen(d))
+            if not quelle:
+                info(f"  {d.name}: no .srt possible")
+                return False
+            ziel = d.with_name(d.stem + endung)
+            if not ziel.exists():
+                shutil.copyfile(quelle, ziel)
+                info(f"  + {ziel.name}")
+            return True
+        except Exception as ex:
+            info(f"  {d.name}: .srt failed ({ex})")
+            return False
+
+    erg = parallel_ausfuehren(
+        list(range(len(offen))), arbeit, anzahl_parallel(cfg), abbrechen=abbrechen,
+        fertig=(lambda nr, i: fortschritt(nr, len(offen), offen[i].name)) if fortschritt else None)
+    neu = sum(1 for v in erg.values() if v)
+    info(f"  {neu} of {len(offen)} .srt created")
+    return neu, schon, len(offen) - neu
 
 
 # --------------------------------------------------------------------------- #
@@ -4298,8 +4364,7 @@ def main():
     uhr.schritt("discdb")
     discdb_abgleichen(cfg, tmdb_id, serienname, staffel, ergebnisse)
     if args.ausfuehren and srt_aktiv(cfg):
-        uhr.schritt("srt")
-        srt_vorbereiten(cfg, ergebnisse)
+        srt_vorbereiten(cfg, ergebnisse, nur_vorhandene=True)   # nur schon ganz gelesene Dateien (kostet nichts)
     uhr.ende()
     info("Duration: " + " · ".join(f"{x['key']} {x['dauer']:.1f} s" for x in uhr.als_liste() if x["key"] != "analysieren")
          + f" · total {time.time() - uhr.schritte[0]['start']:.0f} s")

@@ -300,7 +300,7 @@ def ordner_dialog(titel=None, start=None):
 
 def scan_starten(tmdb_id, staffel, ordner):
     with Z.lock:
-        if Z.scan.get("laeuft") or P.status.get("laeuft"):
+        if Z.scan.get("laeuft") or P.status.get("laeuft") or SRT.status.get("laeuft"):
             raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
         Z.scan = {"laeuft": True, "schritt": L("Starte …", "Starting …"), "i": 0, "n": 0, "datei": "",
                   "zeilen": [], "fehler": None, "fertig": False, "start": time.time()}
@@ -404,11 +404,8 @@ def _erkennen(tmdb_id, serienname, staffel, episoden, ordner, laufzeit, fortschr
     fortschritt(0, 0, "", L("Vergleiche mit TheDiscDB …", "Checking TheDiscDB …"))
     bericht["discdb"] = su.discdb_abgleichen(Z.cfg, tmdb_id, serienname, staffel, ergebnisse)
     if su.srt_aktiv(cfg):
-        phase("srt")
-        bericht["srt"] = su.srt_vorbereiten(
-            cfg, ergebnisse,
-            fortschritt=lambda i, n, name: fortschritt(i, n, name, L("Untertitel als .srt vorbereiten …",
-                                                                     "Preparing subtitles as .srt …")))
+        # nur .srt von Dateien, die ohnehin ganz gelesen wurden – der Rest auf Knopfdruck („.srt erstellen“)
+        bericht["srt"] = su.srt_vorbereiten(cfg, ergebnisse, nur_vorhandene=True)
     return ergebnisse, specials, len(referenzen), bericht
 
 
@@ -440,7 +437,7 @@ def ergebnisse_json():
             "status": e["status"], "score": round(e["score"], 4), "abstand": round(e["abstand"], 4),
             "quelle": e["quelle"], "hinweis": e["hinweis"], "dauer": round(e["dauer"], 1), "zeit": e.get("zeit", 0),
             "top": [[ep, round(v, 4)] for ep, v in e["top"]],
-            "discdb": e.get("discdb"), "srt": bool(e.get("srt")), "sprache": e.get("sprache"),
+            "discdb": e.get("discdb"), "srt": bool(e.get("srt") or e.get("srt_neben")), "sprache": e.get("sprache"),
         })
     return aus
 
@@ -509,6 +506,8 @@ def umbenennen(zuordnung, in_staffelordner=True):
     oder leer (nicht anfassen)."""
     if not Z.serie or not Z.episoden or Z.staffel is None:
         raise RuntimeError(L("Erst Serie, Staffel und Scan.", "Choose series and season and scan first."))
+    if SRT.status.get("laeuft"):
+        raise RuntimeError(L("Bitte warten, bis die .srt fertig sind.", "Please wait until the .srt files are done."))
     _plan_pruefen(zuordnung, Z.episoden)
     titel = {k: v["titel"] for k, v in Z.episoden.items()}
     plan = _plan_bauen(Z.ordner, zuordnung, Z.serie["name"], Z.staffel, titel, Z.specials, in_staffelordner,
@@ -527,6 +526,76 @@ def _srt_quellen(ordner, ergebnisse, zuordnung):
     wahl = {z["datei"]: z.get("ep") for z in zuordnung}
     return {e["datei"]: (e["srt"], e.get("srt_endung") or su.srt_endung(Z.cfg)) for e in ergebnisse or []
             if e.get("srt") and wahl.get(su.relativ(ordner, e["datei"])) not in (None, "", "extras")}
+
+
+# --------------------------------------------------------------------------- #
+#  .srt auf Knopfdruck (liest die ganze Spur – dauert bei Blu-rays übers Netz)
+# --------------------------------------------------------------------------- #
+
+class SrtAuftrag:
+    def __init__(self):
+        self.status = {"laeuft": False}
+        self.abbruch = False
+
+
+SRT = SrtAuftrag()
+
+
+def _srt_kandidaten(art):
+    """[(Datei, Sprache, Eintrag)] der Dateien, die eine Folge oder ein Special sind."""
+    if art == "pruefen":
+        return [(e["datei"], e.get("sprache"), e) for e in _pruef_eintraege()
+                if e.get("name_folgen") and not e.get("aussortiert") and not e.get("geloescht")
+                and Path(e["datei"]).exists()]
+    return [(e["datei"], e.get("sprache"), e) for e in Z.ergebnisse or []
+            if su.ergebnis_aktion(e) not in (None, "extras") or e.get("vorschlag")]
+
+
+def srt_starten(art):
+    with Z.lock:
+        if Z.scan.get("laeuft") or P.status.get("laeuft") or SRT.status.get("laeuft"):
+            raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
+        kandidaten = _srt_kandidaten(art)
+        if not kandidaten:
+            raise RuntimeError(L("Keine erkannten Folgen.", "No recognised episodes."))
+        SRT.status = {"laeuft": True, "art": art, "i": 0, "n": len(kandidaten), "datei": "", "fertig": False,
+                      "fehler": None, "start": time.time()}
+        SRT.abbruch = False
+    sprache = getattr(_SPRACHE, "wert", "de")
+    threading.Thread(target=_srt_lauf, args=(art, kandidaten, sprache), daemon=True).start()
+
+
+def _srt_lauf(art, kandidaten, sprache="de"):
+    _SPRACHE.wert = sprache
+    try:
+        su.protokoll_starten(f"UI: create .srt ({art}, {len(kandidaten)} files)")
+        cfg = Z.cfg or su.lade_config(beenden=False)
+        neu = schon = fehl = 0
+        gruppen = {}
+        for d, sp, e in kandidaten:
+            gruppen.setdefault(sp or "", []).append((d, e))
+        erledigt = 0
+        for sp, liste in gruppen.items():
+            def fortschritt(i, n, name, basis=erledigt):
+                with Z.lock:
+                    SRT.status.update(i=basis + i, datei=name)
+            a, b, c = su.srt_neben_folgen(cfg, [d for d, _ in liste], fortschritt=fortschritt,
+                                           abbrechen=lambda: SRT.abbruch, sprache=sp or None)
+            neu, schon, fehl = neu + a, schon + b, fehl + c
+            erledigt += len(liste)
+            for d, e in liste:
+                if any(x.suffix.lower() == ".srt" for x in su.begleitdateien(d)):
+                    e["srt_neben"] = True
+        with Z.lock:
+            SRT.status.update(fertig=True, i=len(kandidaten), neu=neu, schon=schon, fehl=fehl,
+                              abgebrochen=SRT.abbruch, dauer=round(time.time() - SRT.status["start"], 1))
+    except BaseException as e:
+        su.log(traceback.format_exc())
+        with Z.lock:
+            SRT.status.update(fehler=str(e) or e.__class__.__name__)
+    finally:
+        with Z.lock:
+            SRT.status["laeuft"] = False
 
 
 def _namen_umstellen(zuordnung_alt_neu):
@@ -827,7 +896,7 @@ def pruef_ordner_info(pfad):
 
 def pruefung_starten(tmdb_id, ordner, staffeln):
     with Z.lock:
-        if Z.scan.get("laeuft") or P.status.get("laeuft"):
+        if Z.scan.get("laeuft") or P.status.get("laeuft") or SRT.status.get("laeuft"):
             raise RuntimeError(L("Es läuft schon ein Scan oder eine Prüfung.", "A scan or check is already running."))
         P.status = {"laeuft": True, "schritt": L("Starte …", "Starting …"), "i": 0, "n": 0, "datei": "",
                     "zeilen": [], "fehler": None, "fertig": False, "start": time.time()}
@@ -907,6 +976,7 @@ def pruef_bericht_json():
                 "zaehlung": e.get("zaehlung"), "ausnahme": e.get("ausnahme", False),
                 "status_vorher": e.get("status_vorher"), "aussortiert": e.get("aussortiert", False),
                 "geloescht": e.get("geloescht", False), "sprache": e.get("sprache"),
+                "srt": bool(e.get("srt_neben")),
             })
         staffeln.append({"staffel": st["staffel"], "folgen": st["folgen"], "referenzen": st["referenzen"],
                          "extra_referenzen": st.get("extra_referenzen", []),
@@ -926,7 +996,7 @@ def pruef_korrigieren(dateien):
     """Benennt die ausgewählten Dateien nach dem Vorschlag der Prüfung um (rückgängig machbar)."""
     if not P.bericht:
         raise RuntimeError(L("Erst prüfen.", "Run a check first."))
-    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+    if P.status.get("laeuft") or Z.scan.get("laeuft") or SRT.status.get("laeuft"):
         raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
     auswahl = set(dateien or [])
     plan, eintraege = [], []
@@ -972,7 +1042,7 @@ def pruef_ausfuehren(korrigieren, aussortieren):
     """„Fertig“: alle angehakten Korrekturen und Aussortierungen in einem Durchgang (ein Rückgängig)."""
     if not P.bericht:
         raise RuntimeError(L("Erst prüfen.", "Run a check first."))
-    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+    if P.status.get("laeuft") or Z.scan.get("laeuft") or SRT.status.get("laeuft"):
         raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
     korr, weg = set(korrigieren or []), set(aussortieren or [])
     plan, art = [], {}
@@ -1018,7 +1088,7 @@ def pruef_aussortiert_loeschen(dateien):
     """Löscht die (vorher angezeigten) Dateien in _aussortiert endgültig."""
     if not P.ordner:
         raise RuntimeError(L("Kein Ordner gewählt.", "No folder selected."))
-    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+    if P.status.get("laeuft") or Z.scan.get("laeuft") or SRT.status.get("laeuft"):
         raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
     su.protokoll_starten(f"UI: check – delete sorted-out files in {P.ordner}")
     n, b = su.aussortierte_loeschen(P.ordner, dateien or [])
@@ -1033,7 +1103,7 @@ def pruef_aussortieren(dateien):
     """Doppelte Dateien nach <Serienordner>/_aussortiert/ verschieben (rückgängig machbar)."""
     if not P.bericht:
         raise RuntimeError(L("Erst prüfen.", "Run a check first."))
-    if P.status.get("laeuft") or Z.scan.get("laeuft"):
+    if P.status.get("laeuft") or Z.scan.get("laeuft") or SRT.status.get("laeuft"):
         raise RuntimeError(L("Bitte warten, bis die Prüfung fertig ist.", "Please wait until the check has finished."))
     auswahl = set(dateien or [])
     eintraege = [e for e in _pruef_eintraege() if su.relativ(P.ordner, e["datei"]) in auswahl
@@ -1436,6 +1506,13 @@ class Handler(BaseHTTPRequestHandler):
                 s["ergebnisse"] = ergebnisse_json() if s.get("fertig") else []
                 s["lese_stand"] = sorted(su.LESE_STAND.items()) if s.get("laeuft") else []
                 self._antwort(s)
+            elif url.path == "/api/srt_status":
+                with Z.lock:
+                    s = dict(SRT.status)
+                if s.get("start"):
+                    s["laufzeit"] = round(s.get("dauer") or (time.time() - s["start"]), 1)
+                s["lese_stand"] = sorted(su.LESE_STAND.items()) if s.get("laeuft") else []
+                self._antwort(s)
             elif url.path == "/api/cache":
                 self._antwort(su.cache_stand())
             elif url.path == "/api/warteschlange":
@@ -1493,7 +1570,7 @@ class Handler(BaseHTTPRequestHandler):
                 scan_starten(int(daten["id"]), int(daten["staffel"]), daten["ordner"])
                 self._antwort({"ok": True})
             elif self.path == "/api/cache_leeren":
-                if Z.scan.get("laeuft") or P.status.get("laeuft"):
+                if Z.scan.get("laeuft") or P.status.get("laeuft") or SRT.status.get("laeuft"):
                     raise RuntimeError(L("Bitte warten, bis Scan bzw. Prüfung fertig ist.",
                                          "Please wait until the scan or check has finished."))
                 n = su.cache_leeren(daten.get("art"))
@@ -1562,7 +1639,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                  bool(daten.get("id", True))),
                                "rueckgaengig": su.ORDNER_LOG.exists() and su.ORDNER_LOG.stat().st_size > 20})
             elif self.path == "/api/serienordner_umbenennen":
-                if P.status.get("laeuft") or Z.scan.get("laeuft"):
+                if P.status.get("laeuft") or Z.scan.get("laeuft") or SRT.status.get("laeuft"):
                     raise RuntimeError(L("Bitte warten, bis Scan bzw. Prüfung fertig ist.",
                                          "Please wait until the scan or check has finished."))
                 su.protokoll_starten("UI: rename series folders")
@@ -1597,6 +1674,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/pruef_ausnahme":
                 pruef_ausnahme(daten["datei"], bool(daten.get("an", True)))
                 self._antwort({"ok": True, "bericht": pruef_bericht_json()})
+            elif self.path == "/api/srt_erstellen":
+                srt_starten("pruefen" if daten.get("art") == "pruefen" else "umbenennen")
+                self._antwort({"ok": True})
+            elif self.path == "/api/srt_abbrechen":
+                SRT.abbruch = True
+                self._antwort({"ok": True})
             elif self.path == "/api/text_vergleich":
                 self._antwort(text_vergleich(daten.get("art"), daten["datei"], daten.get("ep")))
             elif self.path == "/api/pruef_abspielen":

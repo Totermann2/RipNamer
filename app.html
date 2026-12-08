@@ -313,6 +313,8 @@
         <label class="schalter" data-i18n-title="nTitelTitel"><input type="checkbox" class="n-titel" checked onchange="namenAendern('titel', this.checked)"> <span data-i18n="nTitel"></span></label>
         <label class="schalter" data-i18n-title="nJahrTitel"><input type="checkbox" class="n-jahr" onchange="namenAendern('jahr', this.checked)"> <span data-i18n="nJahr"></span></label>
         <span id="knopf-hinweis" class="leise"></span>
+        <span id="srt-text" class="leise"></span>
+        <button id="srt-knopf" onclick="srtErstellen('umbenennen')" data-i18n="srtKnopf" data-i18n-title="srtKnopfTitel"></button>
         <button id="rueck-knopf" onclick="rueckgaengig()" data-i18n="rueckgaengig">↶ Rückgängig</button>
         <button class="primaer" id="umbenennen-knopf" onclick="umbenennen()"></button>
       </div>
@@ -385,6 +387,8 @@
       <div id="p-aussortiert" class="hinweis versteckt" style="margin-top:14px"></div>
       <div class="knopfleiste">
         <span id="p-knopf-hinweis" class="leise"></span>
+        <span id="p-srt-text" class="leise"></span>
+        <button id="p-srt-knopf" onclick="srtErstellen('pruefen')" data-i18n="srtKnopf" data-i18n-title="srtKnopfTitel"></button>
         <button id="p-rueck" onclick="pRueckgaengig()" data-i18n="rueckgaengig">↶ Rückgängig</button>
         <button class="primaer" id="p-korrigieren" onclick="pFertig()"></button>
       </div>
@@ -549,7 +553,11 @@ const TEXTE = {
     textEigen: u => `Eigener Untertitel (von der Disc${u === "ganz" ? ", ganze Datei" : u ? `, erste ${u} min` : ""})`,
     textReferenz: "Heruntergeladen:", textKeinEigen: "Noch nicht gelesen (kein Zwischenspeicher) – bitte einmal scannen/prüfen.",
     textKeineRef: "Für diese Folge gibt es keinen heruntergeladenen Untertitel.",
-    srtMarke: "📝 .srt", srtTitel: "Die erkannten Untertitel werden beim Umbenennen als .srt neben die Folge gelegt",
+    srtMarke: "📝 .srt", srtTitel: "Neben dieser Folge liegt (bzw. landet beim Umbenennen) eine .srt mit den erkannten Untertiteln",
+    srtKnopf: "📝 .srt erstellen", srtKnopfTitel: "Liest die ganze Untertitelspur jeder erkannten Folge und legt sie als .srt daneben. Folgen mit .srt werden übersprungen. Dauert bei Blu-rays übers Netz eine Weile.",
+    srtAbbrechen: "■ .srt abbrechen", srtFrage: n => `Für ${n} Folgen die ganze Untertitelspur lesen und als .srt daneben legen?\n\nFolgen, neben denen schon eine .srt liegt, werden übersprungen. Das kann bei Blu-rays übers Netz länger dauern.`,
+    srtLaeuft: (i, n) => `.srt: ${i}/${n}`, srtAbbruch: "Wird nach den laufenden Dateien abgebrochen …",
+    srtFertigToast: (neu, schon, fehl) => `.srt fertig: ${neu} neu` + (schon ? `, ${schon} waren schon da` : "") + (fehl ? `, ${fehl} ging nicht` : ""),
     sprachNamen: { en: "Englisch", de: "Deutsch", fr: "Französisch", es: "Spanisch", it: "Italienisch", nl: "Niederländisch" },
     spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Mit der Untertitel-Spur „${n(h.von)}“ wurde kaum eine Folge erkannt</b>`
       + (h.nur_einblendungen ? ` – sie enthält nur Einblendungen (Ort, Uhrzeit …), im Schnitt ${h.von_min} pro Minute.` : ".")
@@ -603,7 +611,7 @@ const TEXTE = {
       tesseract: "Pfad zu tesseract.exe", mkvtoolnix_ordner: "Ordner von MKVToolNix", ffmpeg: "Pfad zu ffmpeg (leer = automatisch suchen)",
       parallel: "Wie viele Dateien gleichzeitig lesen (1–8, Standard 3)", specials_suchen: "Extras mit den Specials (Staffel 0) bei TMDB vergleichen",
       specials_ordner: "Wohin Specials kommen: staffel = in den Staffelordner, season00 = eigener Ordner „Season 00“",
-      srt_speichern: "Erkannte Untertitel als .srt neben die Folge legen (Jellyfin muss dann nicht einbrennen; Scan dauert etwas länger)",
+      srt_speichern: "Erkannte Untertitel als .srt neben die Folge legen, wenn eine Datei beim Scan ohnehin ganz gelesen wurde (kostet keine Zeit). Für alle Folgen: Knopf „📝 .srt erstellen“",
       discdb: "Ergebnis mit TheDiscDB vergleichen (welcher Disc-Titel welche Folge ist – Abweichungen werden „unsicher“)",
       log_max_mb: "Ältere Protokolle aufheben – zusammen höchstens so viele MB (0 = nur das letzte)" },
     verschlWin: "Windows-Datenschutz: nur dein Windows-Konto auf diesem PC kann die Werte lesen. Auf einem anderen PC einfach neu eingeben – die Schlüssel findest du jederzeit über die Links „Schlüssel ansehen“ oben.",
@@ -778,7 +786,11 @@ const TEXTE = {
     textEigen: u => `Own subtitle (from the disc${u === "ganz" ? ", whole file" : u ? `, first ${u} min` : ""})`,
     textReferenz: "Downloaded:", textKeinEigen: "Not read yet (nothing cached) – please scan/check once.",
     textKeineRef: "There is no downloaded subtitle for this episode.",
-    srtMarke: "📝 .srt", srtTitel: "The recognised subtitles are saved as .srt next to the episode when renaming",
+    srtMarke: "📝 .srt", srtTitel: "A .srt with the recognised subtitles is next to this episode (or will be when renaming)",
+    srtKnopf: "📝 Create .srt", srtKnopfTitel: "Reads the whole subtitle track of every recognised episode and saves it as .srt next to it. Episodes that already have a .srt are skipped. Takes a while for Blu-rays over the network.",
+    srtAbbrechen: "■ Cancel .srt", srtFrage: n => `Read the whole subtitle track of ${n} episodes and save it as .srt next to them?\n\nEpisodes that already have a .srt are skipped. This can take a while for Blu-rays over the network.`,
+    srtLaeuft: (i, n) => `.srt: ${i}/${n}`, srtAbbruch: "Cancelling after the files in progress …",
+    srtFertigToast: (neu, schon, fehl) => `.srt done: ${neu} new` + (schon ? `, ${schon} already existed` : "") + (fehl ? `, ${fehl} failed` : ""),
     sprachNamen: { en: "English", de: "German", fr: "French", es: "Spanish", it: "Italian", nl: "Dutch" },
     spracheWarnung: (h, n, wo) => `⚠ <b>${wo ? wo + ": " : ""}Hardly any episode was recognised with the ${n(h.von)} subtitle track</b>`
       + (h.nur_einblendungen ? ` – it only contains captions (place, time …), ${h.von_min} per minute on average.` : ".")
@@ -830,7 +842,7 @@ const TEXTE = {
       tesseract: "Path to tesseract.exe", mkvtoolnix_ordner: "MKVToolNix folder", ffmpeg: "Path to ffmpeg (empty = find automatically)",
       parallel: "How many files to read at the same time (1–8, default 3)", specials_suchen: "Compare extras with the specials (season 0) on TMDB",
       specials_ordner: "Where specials go: staffel = into the season folder, season00 = own “Season 00” folder",
-      srt_speichern: "Save the recognised subtitles as .srt next to the episode (no burn-in in Jellyfin; scan takes a bit longer)",
+      srt_speichern: "Save the recognised subtitles as .srt next to the episode when the scan read the whole file anyway (costs no time). For all episodes: button “📝 Create .srt”",
       discdb: "Compare the result with TheDiscDB (which disc title is which episode – differences become “uncertain”)",
       log_max_mb: "Keep older logs – at most this many MB in total (0 = only the last one)" },
     verschlWin: "Windows data protection: only your Windows account on this PC can read the values. On another PC simply enter them again – you can always look up your keys via the “View key” links above.",
@@ -2293,6 +2305,42 @@ async function wsOeffnen(wid) {
 }
 
 function pLetzteSerie() { if (PR.letzte) pSerieWaehlen({ id: PR.letzte.id, name: PR.letzte.name }); }
+// =====================================================================================
+//  .srt auf Knopfdruck
+// =====================================================================================
+const SRTJ = { poll: null, art: null };
+function srtKnopf(art, laeuft) {
+  const k = $(art === "pruefen" ? "p-srt-knopf" : "srt-knopf");
+  k.dataset.i18n = laeuft ? "srtAbbrechen" : "srtKnopf"; k.textContent = t(k.dataset.i18n);
+  k.onclick = laeuft ? srtAbbrechen : () => srtErstellen(art);
+}
+async function srtErstellen(art) {
+  const n = art === "pruefen" ? pZeilen().filter(e => (e.name_folgen || []).length && !e.aussortiert && !e.geloescht).length
+                              : S.ergebnisse.filter(e => e.aktion != null && e.aktion !== "extras" || e.vorschlag).length;
+  if (!confirm(t("srtFrage", n))) return;
+  try { await api("/api/srt_erstellen", { art }); } catch (e) { toast(e.message, true); return; }
+  SRTJ.art = art; srtKnopf(art, true); clearInterval(SRTJ.poll); SRTJ.poll = setInterval(srtStatus, 1000); srtStatus();
+}
+async function srtAbbrechen() {
+  try { await api("/api/srt_abbrechen", {}); toast(t("srtAbbruch")); } catch (e) { toast(e.message, true); }
+}
+async function srtStatus() {
+  let s; try { s = await api("/api/srt_status"); } catch (e) { return; }
+  const vor = SRTJ.art === "pruefen" ? "p-" : "";
+  $(vor + "srt-text").textContent = s.laeuft ? t("srtLaeuft", s.i || 0, s.n || 0) : "";
+  leseStandZeigen(vor + "lese-stand", s.lese_stand);
+  if (s.laeuft) return;
+  clearInterval(SRTJ.poll); SRTJ.poll = null; srtKnopf(SRTJ.art, false);
+  if (s.fehler) { toast(s.fehler, true); return; }
+  toast(t("srtFertigToast", s.neu || 0, s.schon || 0, s.fehl || 0));
+  if (SRTJ.art !== "pruefen") {
+    try {
+      const st = await api("/api/status");
+      (st.ergebnisse || []).forEach((e, i) => { if (S.ergebnisse[i] && S.ergebnisse[i].datei === e.datei) S.ergebnisse[i].srt = e.srt; });
+      aktualisieren();
+    } catch (e) { /* Anzeige nur kosmetisch */ }
+  }
+}
 function aktualisierenKnopf() { $("umbenennen-knopf").textContent = t("alleUmbenennen"); }
 </script>
 </body>

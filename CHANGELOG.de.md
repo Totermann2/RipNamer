@@ -11,6 +11,7 @@ Alle wichtigen Änderungen an RipNamer. Die Versionsnummer steht im Programm als
   - Der Zwischenspeicher der erkannten Untertitel übersteht jetzt Umbenennen und Verschieben: Er richtet sich nach dem Dateiinhalt (Größe, Datum, erste 64 KB) statt nach dem Pfad. Eine Serie direkt nach dem Umbenennen zu prüfen, liest also nicht mehr alles neu. Vorhandene Einträge werden automatisch übernommen.
   - Der Schnell-Modus liest nach den ersten 3 Minuten weiter, statt wieder von vorn anzufangen (Blu-ray-Untertitel).
   - `mkvmerge` wird pro Datei und Durchgang nur einmal gefragt.
+  - Der Scan liest nicht mehr jede erkannte Folge komplett, nur um eine .srt zu speichern. Eine .srt wird nur noch automatisch übernommen, wenn der Scan die Datei ohnehin ganz gelesen hat. Für alle Folgen gibt es den neuen Knopf **📝 .srt erstellen** (Umbenennen und Prüfen): Er liest die Spur einmal ganz, legt `Name.en.srt` neben die Folge und überspringt Folgen, die schon eine haben. Beim Umbenennen wandert die .srt mit.
 - **Startdatei umbenannt**: `start.bat` heißt jetzt `RipNamer.bat`, der Programmkern `series_renamer.py` heißt jetzt `ripnamer.py` (Kommandozeile: `python ripnamer.py …`). Der alte Projektname taucht nirgends mehr auf. Beim Aktualisieren eines bestehenden Ordners kannst du die alte `start.bat` und `series_renamer.py` löschen.
 
 ## 1.11 – noch nicht veröffentlicht
