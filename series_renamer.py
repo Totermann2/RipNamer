@@ -881,6 +881,13 @@ def srt_bauen(eintraege):
     """eintraege: [(start_sek, ende_sek, text)] -> Inhalt einer .srt-Datei (leere Texte fallen weg)."""
     bloecke, nr = [], 0
     eintraege = sorted((e for e in eintraege if e[2] and e[2].strip()), key=lambda e: e[0])
+    zusammen = []   # gleicher Text direkt hintereinander (Blu-rays blenden oft in zwei Schritten ein) -> ein Eintrag
+    for e in eintraege:
+        if zusammen and zusammen[-1][2].strip() == e[2].strip() and e[0] - zusammen[-1][1] < 0.5:
+            zusammen[-1] = (zusammen[-1][0], max(zusammen[-1][1], e[1]), zusammen[-1][2])
+        else:
+            zusammen.append(e)
+    eintraege = zusammen
     for i, (start, ende, text) in enumerate(eintraege):
         if i + 1 < len(eintraege):
             ende = min(ende, eintraege[i + 1][0])   # nicht in den nächsten Untertitel hineinragen
